@@ -237,6 +237,7 @@ polls.get("/:id", async (c) => {
       choicesChangedAt: poll.choices_changed_at,
       remindDayOffset: poll.remind_day_offset,
       remindHour: poll.remind_hour,
+      mentionEveryone: poll.mention_everyone === 1,
     },
     me: {
       userId: session.user_id,
@@ -311,6 +312,10 @@ polls.patch("/:id", async (c) => {
   if (body.remindHour !== undefined) {
     sets.push("remind_hour = ?");
     binds.push(body.remindHour);
+  }
+  if (body.mentionEveryone !== undefined) {
+    sets.push("mention_everyone = ?");
+    binds.push(body.mentionEveryone ? 1 : 0);
   }
   if (body.joinPolicy !== undefined) {
     sets.push("join_policy = ?");
@@ -816,8 +821,9 @@ polls.post("/:id/announce", async (c) => {
     return at !== null && at <= now;
   });
   const lateIds = new Set(late.map((s) => s.id));
+  // 手動の調整で参加者が多く 1 人ずつメンションできないときは、画面のチェック（「@everyone にメンションしてお知らせする」）で選んだとおり @everyone にする
   const message = buildFixedMessage(
-    poll,
+    { ...poll, mention_everyone: 1 },
     fixed.map((s) => ({
       when: slotWhen(s, poll.lang),
       note: lateIds.has(s.id) ? translator(poll.lang)(`<t:${s.start_at}:R>に始まります`, `starts <t:${s.start_at}:R>`) : null,

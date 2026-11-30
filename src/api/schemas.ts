@@ -42,6 +42,8 @@ export const PatchPollBody = v.strictObject({
   members: v.optional(v.picklist(["auto", "manual"])),
   roleId: v.optional(v.nullable(snowflake)),
   joinPolicy: v.optional(v.picklist(["closed", "open"])),
+  // 手動の調整で参加者が多く 1 人ずつメンションできないとき、代わりに @everyone をメンションするか（§5.5）
+  mentionEveryone: v.optional(v.boolean()),
 });
 
 export const SlotsBody = v.strictObject({

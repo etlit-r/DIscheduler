@@ -2,7 +2,7 @@
 import { loadPoll, request, type PollData } from "../lib/api";
 import { choiceMark, dateTimeText, donationLine, memberMatrix, mountViewerTzSwitch, rememberDonation, showError, slotText, STATUS_LABEL, statusBanner, syncPanel, viewerTimeZone, errorText } from "../ui/common";
 import { h, lineIcon, notice, render, setTitle } from "../lib/dom";
-import { bestSlotIds, compareSlots, reminderAt, tally, UNANSWERED } from "../../../src/shared/model";
+import { bestSlotIds, compareSlots, LIMITS, reminderAt, tally, UNANSWERED } from "../../../src/shared/model";
 import { tr } from "../lib/i18n";
 
 /** 確定・確定の取り消しのあと、次に押せるまでの時間 */
@@ -231,7 +231,7 @@ export async function summaryPage(pollId: string): Promise<void> {
     const d = data;
     const status = h("p", { class: "dialog-error", role: "alert" });
     status.hidden = true;
-    const mention = h("input", { type: "checkbox", id: "dialog-mention", checked: true });
+    const mention = h("input", { type: "checkbox", id: "dialog-mention", checked: defaultMention(d) });
     const dialog = h("dialog", { class: "modal", aria: { labelledby: "announce-dialog-title" } });
     const no = h("button", { type: "button", class: "btn btn-secondary", onClick: () => dialog.close() }, tr("いいえ", "No"));
     const yes: HTMLButtonElement = h(
@@ -377,9 +377,34 @@ export async function summaryPage(pollId: string): Promise<void> {
 }
 
 /** 確定した日時のリマインドの予定（§5.7） */
+/** 手動の調整で、参加者が多く 1 人ずつメンションできないか（§5.5） */
+function tooManyToMention(d: PollData): boolean {
+  return d.poll.targetType === "manual" && d.participants.length > LIMITS.manualMentionMax;
+}
+
+/** 確定のお知らせのメンションのチェックの最初の状態。1 人ずつメンションできないときは、編集画面で選んだ @everyone の設定に合わせる */
+function defaultMention(d: PollData): boolean {
+  return tooManyToMention(d) ? d.poll.mentionEveryone : true;
+}
+
 /** 確定のお知らせのメンションの説明（メンションする相手は公開時のお知らせと同じ。§4.3、§5.5） */
-function mentionLabel(d: PollData): string {
+function mentionLabel(d: PollData): HTMLElement | string {
   if (d.poll.targetType === "role") return tr("参加者のロールにメンションしてお知らせする", "Mention the participants' role in the announcement");
+  if (tooManyToMention(d)) {
+    return h(
+      "span",
+      {},
+      tr("@everyone にメンションしてお知らせする", "Mention @everyone in the announcement"),
+      h(
+        "span",
+        { class: "muted small" },
+        tr(
+          `（参加者が ${LIMITS.manualMentionMax} 人を超えているため、1 人ずつはメンションできません）`,
+          ` (participants can't be mentioned one by one because there are more than ${LIMITS.manualMentionMax})`,
+        ),
+      ),
+    );
+  }
   if (d.poll.targetType === "manual") return tr("参加者を 1 人ずつメンションしてお知らせする", "Mention each participant in the announcement");
   return tr("@everyone にメンションしてお知らせする", "Mention @everyone in the announcement");
 }
@@ -553,7 +578,7 @@ function announcePanel(d: PollData, openMode: AnnounceMode, draft: AnnounceDraft
   }
 
   // 入力欄: メンションと Discord イベント
-  const mention = h("input", { type: "checkbox", id: "announce-mention", checked: draft.mention ?? true });
+  const mention = h("input", { type: "checkbox", id: "announce-mention", checked: draft.mention ?? defaultMention(d) });
   mention.addEventListener("change", () => (draft.mention = mention.checked));
   const ev = fixed.length ? eventFields(d, draft) : null;
   const status = h("p", { role: "status", class: "muted" });

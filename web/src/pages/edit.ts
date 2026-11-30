@@ -72,6 +72,7 @@ export async function editPage(pollId: string): Promise<void> {
   let joinPolicy = d.poll.joinPolicy;
   let remindDayOffset = d.poll.remindDayOffset;
   let remindHour = d.poll.remindHour;
+  let mentionEveryone = d.poll.mentionEveryone;
   let deadlineLocal = d.poll.deadlineAt ? toLocalInput(d.poll.deadlineAt, tz) : "";
   let slots: SlotDraft[] = d.slots.map((s) => ({ ...s }));
   let slotsChanged = false;
@@ -143,6 +144,7 @@ export async function editPage(pollId: string): Promise<void> {
     choices = d.choices.map((c) => ({ ...c }));
     slotsChanged = false;
     choicesChanged = false;
+    mentionEveryone = d.poll.mentionEveryone;
     reassign.clear();
     message = msg ?? null;
     draw();
@@ -151,7 +153,7 @@ export async function editPage(pollId: string): Promise<void> {
   async function save(): Promise<string[]> {
     // 公開後はタイトルを空にできない（募集メッセージの見出しになるため）
     if (!isDraft && !title.trim()) throw apiError(400, "invalid", "タイトルを入力してください。公開後はタイトルを空にできません。", "Enter a title. The title can't be empty after publishing.");
-    const patch: Record<string, unknown> = { description: description.trim() ? description : null, joinPolicy, remindDayOffset, remindHour };
+    const patch: Record<string, unknown> = { description: description.trim() ? description : null, joinPolicy, remindDayOffset, remindHour, mentionEveryone };
     if (title.trim()) patch.title = title.trim();
     if (tzChanged) patch.timezone = tz;
     // 締切は変えたときだけ送る（過ぎた締切をそのまま送ると、保存全体が止まってしまうため）
@@ -180,15 +182,54 @@ export async function editPage(pollId: string): Promise<void> {
   }
 
   /** ［調整の再通知］の説明 */
-  const renotifyHelp = () =>
-    tr(
-      d.poll.targetType === "manual"
-        ? "［調整の再通知］を押すと、募集メッセージへの返信で、参加者を 1 人ずつメンションして知らせ直します（1 時間に 5 回まで）。"
-        : "［調整の再通知］を押すと、募集メッセージへの返信で、参加者のロール（ロールがなければ @everyone）にメンションして知らせ直します（1 時間に 5 回まで）。",
-      d.poll.targetType === "manual"
-        ? "[Re-announce the poll] replies to the poll message and mentions each participant. Up to 5 times per hour."
-        : "[Re-announce the poll] replies to the poll message and mentions the participants' role (or @everyone without one). Up to 5 times per hour.",
+  const renotifyHelp = () => {
+    if (d.poll.targetType !== "manual") {
+      return tr(
+        "［調整の再通知］を押すと、募集メッセージへの返信で、参加者のロール（ロールがなければ @everyone）にメンションして知らせ直します（1 時間に 5 回まで）。",
+        "[Re-announce the poll] replies to the poll message and mentions the participants' role (or @everyone without one). Up to 5 times per hour.",
+      );
+    }
+    if (!tooManyToMention()) {
+      return tr(
+        "［調整の再通知］を押すと、募集メッセージへの返信で、参加者を 1 人ずつメンションして知らせ直します（1 時間に 5 回まで）。",
+        "[Re-announce the poll] replies to the poll message and mentions each participant. Up to 5 times per hour.",
+      );
+    }
+    return d.poll.mentionEveryone
+      ? tr(
+          "［調整の再通知］を押すと、募集メッセージへの返信で、@everyone にメンションして知らせ直します（1 時間に 5 回まで）。",
+          "[Re-announce the poll] replies to the poll message and mentions @everyone. Up to 5 times per hour.",
+        )
+      : tr(
+          "［調整の再通知］を押すと、募集メッセージへの返信で、メンションせずに知らせ直します（1 時間に 5 回まで）。",
+          "[Re-announce the poll] replies to the poll message without a mention. Up to 5 times per hour.",
+        );
+  };
+
+  /** 手動の調整で、参加者が多く 1 人ずつメンションできないか（§5.5） */
+  const tooManyToMention = () => d.poll.targetType === "manual" && d.participants.length > LIMITS.manualMentionMax;
+
+  /**
+   * 手動の調整で参加者が多く 1 人ずつメンションできないときに、そのことを知らせ、代わりに @everyone をメンションするかを選ばせる（§5.5）。
+   * 選んだ内容は［変更を保存］で保存し、公開時のお知らせ・調整の再通知・予定のリマインドに使う
+   */
+  function mentionEveryoneField(): HTMLElement | null {
+    if (!tooManyToMention()) return null;
+    const box = h("input", { type: "checkbox", id: "mention-everyone", checked: mentionEveryone, onChange: () => (mentionEveryone = box.checked) });
+    return notice(
+      "warn",
+      h(
+        "p",
+        {},
+        h("strong", {}, tr(`参加者が ${LIMITS.manualMentionMax} 人を超えているため、1 人ずつメンションできません。`, `There are more than ${LIMITS.manualMentionMax} participants, so they can't be mentioned one by one.`)),
+        tr(
+          " 公開したときのお知らせ・調整の再通知・予定のリマインドで、代わりに @everyone にメンションするかを選んでください。選ばないと、メンションせずに投稿します。",
+          " Choose whether to mention @everyone instead when the poll is published, when it's re-announced and in event reminders. Otherwise, these are posted without a mention.",
+        ),
+      ),
+      h("div", { class: "field-inline field-check" }, box, h("label", { for: "mention-everyone" }, tr("代わりに @everyone にメンションする（チャンネルの全員に通知されます）", "Mention @everyone instead (everyone in the channel is notified)"))),
     );
+  }
 
   /**
    * 再通知を投稿する。投稿できなければエラーの文言を返す（ボタンの近くに出すため）。
@@ -743,6 +784,7 @@ export async function editPage(pollId: string): Promise<void> {
         roleHint(),
       ),
       d.participants.length ? list : h("p", { class: "muted" }, tr("参加者がいません。", "No participants.")),
+      mentionEveryoneField(),
       h(
         "form",
         {
@@ -783,7 +825,14 @@ export async function editPage(pollId: string): Promise<void> {
       return h("p", { class: "muted small" }, tr("公開したときと予定のリマインドで、このロールにメンションして知らせます。", "This role is mentioned when the poll is published and in event reminders."));
     }
     if (d.poll.targetType === "manual") {
-      return h("p", { class: "muted small" }, tr("公開したときと予定のリマインドで、参加者を 1 人ずつメンションして知らせます。", "Each participant is mentioned when the poll is published and in event reminders."));
+      return h(
+        "p",
+        { class: "muted small" },
+        tr(
+          `公開したときと予定のリマインドで、参加者を 1 人ずつメンションして知らせます（${LIMITS.manualMentionMax} 人まで）。`,
+          `Each participant is mentioned when the poll is published and in event reminders (up to ${LIMITS.manualMentionMax}).`,
+        ),
+      );
     }
     return notice(
       "info",

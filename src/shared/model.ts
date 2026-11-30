@@ -14,6 +14,8 @@ export const LIMITS = {
   commentMax: 100,
   slotsMax: 30,
   participantsMax: 100,
+  /** 参加者を手動で決めた調整のお知らせで、1 人ずつメンションできる人数（超えたら @everyone にするかを主催者が選ぶ。§5.5） */
+  manualMentionMax: 20,
   choicesMin: 2,
   choicesMax: 5,
   choiceSymbolGraphemesMax: 2,

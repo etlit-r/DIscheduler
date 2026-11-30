@@ -138,6 +138,23 @@ describe("予定のリマインド（§5.7）", () => {
     expect([...m.allowed_mentions.users].sort()).toEqual([ORGANIZER, ALICE].sort());
   });
 
+  it("手動の調整で参加者が 20 人を超えていれば、主催者が選んだときだけ @everyone をメンションする", async () => {
+    const calls = mockDiscord();
+    const many = Array.from({ length: 21 }, (_, i) => String(400000000000000100n + BigInt(i)));
+    const a = await fixedPoll(jst("2026-11-06T21:00"), { manual: true });
+    const b = await fixedPoll(jst("2026-11-06T22:00"), { manual: true });
+    for (const s of [a, b]) {
+      for (const u of many) await db().prepare("INSERT INTO participants (poll_id, user_id, display_name) VALUES (?, ?, 'x')").bind(s.pollId, u).run();
+    }
+    await db().prepare("UPDATE polls SET mention_everyone = 1 WHERE id = ?").bind(b.pollId).run();
+    await remindAt("2026-11-06T17:00");
+    const of = (local: string) => reminders(calls).find((x) => x.content.includes(String(jst(local))))!;
+    expect(of("2026-11-06T21:00").content).not.toMatch(/<@\d+>|@everyone/);
+    expect(of("2026-11-06T21:00").allowed_mentions).toEqual({ parse: [], replied_user: false });
+    expect(of("2026-11-06T22:00").content).toContain("@everyone");
+    expect(of("2026-11-06T22:00").allowed_mentions).toEqual({ parse: ["everyone"], replied_user: false });
+  });
+
   it("同じ確定日時には 2 回送らない。確定した候補の日時が変わったら送る", async () => {
     const calls = mockDiscord();
     const s = await fixedPoll(jst("2026-11-06T21:00"));
