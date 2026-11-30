@@ -161,15 +161,22 @@ export function buildMentionMessage(text: string, userIds: readonly string[]) {
 }
 
 /**
- * 本文の最後の行にユーザーへのメンションを並べる。Discord の上限（本文 2000 文字、allowed_mentions.users 100 人）に収まる分だけ入れ、
- * 本文に書いた人だけを ids として返す（途中で切れたメンションを残さない）
+ * 参加者を手動で決めた調整のお知らせで、メンションする参加者の上限。
+ * 手動で 20 人を超えて追加することはほぼないため、超えた分（参加者の並び順で後ろの人）はメンションしない
  */
-function appendUserMentions(text: string, userIds: readonly string[]): { content: string; ids: string[] } {
+export const MANUAL_MENTION_MAX = 20;
+
+/**
+ * 本文の最後の行にユーザーへのメンションを並べる。max 人まで、かつ Discord の上限（本文 2000 文字、allowed_mentions.users 100 人）に
+ * 収まる分だけ入れ、本文に書いた人だけを ids として返す（途中で切れたメンションを残さない）
+ */
+function appendUserMentions(text: string, userIds: readonly string[], max = 100): { content: string; ids: string[] } {
   const ids: string[] = [];
   let content = text.slice(0, 2000);
   let sep = "\n";
   for (const id of new Set(userIds)) {
-    if (ids.length >= 100 || !/^\d{17,20}$/.test(id)) continue;
+    if (ids.length >= Math.min(max, 100)) break;
+    if (!/^\d{17,20}$/.test(id)) continue;
     const add = `${sep}<@${id}>`;
     if (content.length + add.length > 2000) break;
     content += add;
@@ -256,12 +263,12 @@ export function buildFixedMessage(
 
 /**
  * 参加者をロールで決めた調整はそのロールを、手動で決めた調整は参加者 1 人ずつを、それ以外は @everyone を、
- * 本文の最後の行でメンションする（security-design E-3）。participantIds は手動の調整のときだけ使う
+ * 本文の最後の行でメンションする（security-design E-3）。participantIds は手動の調整のときだけ使い、先頭の MANUAL_MENTION_MAX 人までにする
  */
 function withPollMention(poll: Pick<PollRow, "target_type" | "target_id">, text: string, replyTo: string | null, participantIds: readonly string[]) {
   const reply = replyTo ? { message_reference: { message_id: replyTo, fail_if_not_exists: false } } : {};
   if (poll.target_type === "manual") {
-    const { content, ids } = appendUserMentions(text, participantIds);
+    const { content, ids } = appendUserMentions(text, participantIds, MANUAL_MENTION_MAX);
     return { content, allowed_mentions: { parse: [] as string[], users: ids, replied_user: false }, ...reply };
   }
   const roleId = poll.target_type === "role" && poll.target_id && /^\d{17,20}$/.test(poll.target_id) ? poll.target_id : null;

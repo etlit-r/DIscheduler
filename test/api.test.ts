@@ -339,6 +339,20 @@ describe("主催者だけの操作", () => {
     expect(post.allowed_mentions).toEqual({ parse: ["everyone"], replied_user: false });
   });
 
+  it("手動で参加者を決めた調整のメンションは、参加者の並び順で先頭の 20 人まで", async () => {
+    const calls = mockDiscord((c) => (c.method === "POST" ? { id: "600000000000000001" } : {}));
+    const many = Array.from({ length: 25 }, (_, i) => String(400000000000000100n + BigInt(i)));
+    const s = await seedPoll({ status: "draft", messageId: null, deadlineAt: null, participants: [ORGANIZER, ...many] });
+    await db().prepare("UPDATE polls SET target_type = 'manual', target_id = NULL WHERE id = ?").bind(s.pollId).run();
+    const org = await login(s.pollId, ORGANIZER, "organizer", "edit");
+    expect((await call(jsonReq("POST", `/api/polls/${s.pollId}/publish`, {}, org))).status).toBe(200);
+    const announce = calls.filter((c) => c.method === "POST" && c.path === `/channels/${CHANNEL}/messages`)[1]!.body as { content: string; allowed_mentions: { users: string[] } };
+    const written = [...announce.content.matchAll(/<@(\d+)>/g)].map((x) => x[1]);
+    expect(written.length).toBe(20);
+    expect(announce.allowed_mentions.users).toEqual(written);
+    expect(announce.content).not.toContain("@everyone");
+  });
+
   it("確定のお知らせは、手動で参加者を決めた調整では参加者を 1 人ずつメンションする", async () => {
     const calls = mockDiscord();
     const s = await seedPoll();
