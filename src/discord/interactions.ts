@@ -204,8 +204,9 @@ async function handleCreate(env: Env, i: Interaction, origin: string, guildId: s
       "Press [Create the poll] to enter a title and date options, then publish it (the link is valid for 10 minutes and can be used once. Don't share it with anyone).",
     ),
   ];
-  // 参加者をロールで決めていなければ、ロールの指定をすすめる（公開時と予定のリマインドの通知が、ロールにだけ届くため。§5.5、§5.7）
-  if (result.targetType !== "role") {
+  // 参加者をチャンネルのメンバーで決めたときは、ロールの指定をすすめる（公開時と予定のリマインドの通知が、@everyone ではなくロールにだけ届くため。§5.5、§5.7）。
+  // 手動で決めた調整は参加者 1 人ずつにメンションするので、すすめない
+  if (result.targetType === "channel") {
     lines.push(
       "",
       t(

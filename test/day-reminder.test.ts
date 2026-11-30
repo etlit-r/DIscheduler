@@ -4,7 +4,7 @@ import type { Env } from "../src/core/env";
 import { runCron } from "../src/jobs/cron";
 import { DAY_REMINDER_MAX_PER_RUN, REMINDER_CRON } from "../src/jobs/day-reminder";
 import { reminderAt } from "../src/shared/model";
-import { CHANNEL, mockDiscord, seedPoll, testEnv } from "./helpers";
+import { ALICE, BOB, CHANNEL, mockDiscord, ORGANIZER, seedPoll, testEnv } from "./helpers";
 
 const db = () => (env as unknown as Env).DB;
 afterEach(() => vi.restoreAllMocks());
@@ -21,13 +21,13 @@ const remindAt = (local: string) => runCron(testEnv(), jst(local) * 1000, REMIND
 /** 確定済みの調整を作り、確定した候補の開始時刻を startAt にする */
 async function fixedPoll(
   startAt: number,
-  opts: { allDay?: boolean; role?: string; messageId?: string | null; timezone?: string; dayOffset?: number; hour?: number } = {},
+  opts: { allDay?: boolean; role?: string; manual?: boolean; messageId?: string | null; timezone?: string; dayOffset?: number; hour?: number } = {},
 ) {
   const s = await seedPoll({ status: "fixed", messageId: opts.messageId });
   await db().prepare("UPDATE slots SET start_at = ?, end_at = ?, all_day = ?, fixed_at = 1 WHERE id = ?").bind(startAt, opts.allDay ? null : startAt + 7200, opts.allDay ? 1 : 0, s.slotIds[0]).run();
   await db()
     .prepare("UPDATE polls SET target_type = ?, target_id = ?, timezone = ?, remind_day_offset = ?, remind_hour = ? WHERE id = ?")
-    .bind(opts.role ? "role" : "channel", opts.role ?? null, opts.timezone ?? "Asia/Tokyo", opts.dayOffset ?? 0, opts.hour ?? 17, s.pollId)
+    .bind(opts.manual ? "manual" : opts.role ? "role" : "channel", opts.role ?? null, opts.timezone ?? "Asia/Tokyo", opts.dayOffset ?? 0, opts.hour ?? 17, s.pollId)
     .run();
   return s;
 }
@@ -122,6 +122,20 @@ describe("予定のリマインド（§5.7）", () => {
     expect(m.content).not.toContain("@everyone");
     expect(m.allowed_mentions).toEqual({ parse: [], roles: ["400000000000000077"], replied_user: false });
     expect(m.message_reference).toBeUndefined();
+  });
+
+  it("手動で参加者を決めた調整は、@everyone ではなくその調整の参加者を 1 人ずつメンションする", async () => {
+    const calls = mockDiscord();
+    const a = await fixedPoll(jst("2026-11-06T21:00"), { manual: true });
+    await fixedPoll(jst("2026-11-06T22:00"));
+    await db().prepare("DELETE FROM participants WHERE poll_id = ? AND user_id = ?").bind(a.pollId, BOB).run();
+    await remindAt("2026-11-06T17:00");
+    const m = reminders(calls).find((x) => x.content.includes(String(jst("2026-11-06T21:00"))))! as { content: string; allowed_mentions: { parse: string[]; users: string[] } };
+    expect(m.content).not.toContain("@everyone");
+    expect(m.content).toContain(`<@${ALICE}>`);
+    expect(m.content).not.toContain(`<@${BOB}>`);
+    expect(m.allowed_mentions.parse).toEqual([]);
+    expect([...m.allowed_mentions.users].sort()).toEqual([ORGANIZER, ALICE].sort());
   });
 
   it("同じ確定日時には 2 回送らない。確定した候補の日時が変わったら送る", async () => {

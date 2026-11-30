@@ -275,7 +275,7 @@ export async function summaryPage(pollId: string): Promise<void> {
     dialog.append(
       h("h2", { id: "announce-dialog-title", class: "modal-title" }, tr("確定をお知らせしますか？", "Announce the confirmed dates?")),
       h("p", {}, tr("確定した日時を、チャンネルにお知らせします。あとから「確定のお知らせ」の欄の［確定をお知らせする］で投稿することもできます。", "The confirmed dates are announced to the channel. You can also post it later with [Announce the dates] under \"Announcement\".")),
-      h("div", { class: "field-inline field-check" }, mention, h("label", { for: "dialog-mention" }, d.poll.targetType === "role" ? tr("参加者のロールにメンションしてお知らせする", "Mention the participants' role in the announcement") : tr("@everyone にメンションしてお知らせする", "Mention @everyone in the announcement"))),
+      h("div", { class: "field-inline field-check" }, mention, h("label", { for: "dialog-mention" }, mentionLabel(d))),
       status,
       h("div", { class: "row row-end" }, no, yes),
     );
@@ -377,6 +377,13 @@ export async function summaryPage(pollId: string): Promise<void> {
 }
 
 /** 確定した日時のリマインドの予定（§5.7） */
+/** 確定のお知らせのメンションの説明（メンションする相手は公開時のお知らせと同じ。§4.3、§5.5） */
+function mentionLabel(d: PollData): string {
+  if (d.poll.targetType === "role") return tr("参加者のロールにメンションしてお知らせする", "Mention the participants' role in the announcement");
+  if (d.poll.targetType === "manual") return tr("参加者を 1 人ずつメンションしてお知らせする", "Mention each participant in the announcement");
+  return tr("@everyone にメンションしてお知らせする", "Mention @everyone in the announcement");
+}
+
 function reminderLabel(d: PollData, s: PollData["slots"][number], tz: string): string {
   const at = reminderAt(s, d.poll.timezone, d.poll.remindDayOffset, d.poll.remindHour);
   if (at !== null) return tr(`リマインド: ${dateTimeText(at, tz)}`, `Reminder: ${dateTimeText(at, tz)}`);
@@ -576,7 +583,7 @@ function announcePanel(d: PollData, openMode: AnnounceMode, draft: AnnounceDraft
     title,
     summary,
     h("p", { class: "muted small" }, tr("確定した日時と取り消した日時を、チャンネルにまとめてお知らせします。", "The confirmed and cancelled dates are announced to the channel in one message.")),
-    h("div", { class: "field-inline field-check" }, mention, h("label", { for: "announce-mention" }, d.poll.targetType === "role" ? tr("参加者のロールにメンションしてお知らせする", "Mention the participants' role in the announcement") : tr("@everyone にメンションしてお知らせする", "Mention @everyone in the announcement"))),
+    h("div", { class: "field-inline field-check" }, mention, h("label", { for: "announce-mention" }, mentionLabel(d))),
     ev ? ev.element : null,
     h("div", { class: "row row-end" }, h("button", { type: "button", class: "btn btn-secondary", onClick: () => setMode(null) }, tr("キャンセル", "Cancel")), post),
     status,

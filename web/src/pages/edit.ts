@@ -182,8 +182,12 @@ export async function editPage(pollId: string): Promise<void> {
   /** ［調整の再通知］の説明 */
   const renotifyHelp = () =>
     tr(
-      "［調整の再通知］を押すと、募集メッセージへの返信で、参加者のロール（ロールがなければ @everyone）にメンションして知らせ直します（1 時間に 5 回まで）。",
-      "[Re-announce the poll] replies to the poll message and mentions the participants' role (or @everyone without one). Up to 5 times per hour.",
+      d.poll.targetType === "manual"
+        ? "［調整の再通知］を押すと、募集メッセージへの返信で、参加者を 1 人ずつメンションして知らせ直します（1 時間に 5 回まで）。"
+        : "［調整の再通知］を押すと、募集メッセージへの返信で、参加者のロール（ロールがなければ @everyone）にメンションして知らせ直します（1 時間に 5 回まで）。",
+      d.poll.targetType === "manual"
+        ? "[Re-announce the poll] replies to the poll message and mentions each participant. Up to 5 times per hour."
+        : "[Re-announce the poll] replies to the poll message and mentions the participants' role (or @everyone without one). Up to 5 times per hour.",
     );
 
   /**
@@ -771,12 +775,15 @@ export async function editPage(pollId: string): Promise<void> {
 
   /**
    * ロールで参加者を決めるようすすめる（下書きのときだけ）。
-   * 公開時のお知らせと予定のリマインドは、ロールがあればそのロールに、なければ @everyone にメンションするため（§5.5、§5.7）
+   * 公開時のお知らせと予定のリマインドは、ロールがあればそのロールに、手動なら参加者 1 人ずつに、どちらでもなければ @everyone にメンションするため（§5.5、§5.7）
    */
   function roleHint(): HTMLElement | null {
     if (!isDraft) return null;
     if (d.poll.targetType === "role") {
       return h("p", { class: "muted small" }, tr("公開したときと予定のリマインドで、このロールにメンションして知らせます。", "This role is mentioned when the poll is published and in event reminders."));
+    }
+    if (d.poll.targetType === "manual") {
+      return h("p", { class: "muted small" }, tr("公開したときと予定のリマインドで、参加者を 1 人ずつメンションして知らせます。", "Each participant is mentioned when the poll is published and in event reminders."));
     }
     return notice(
       "info",
