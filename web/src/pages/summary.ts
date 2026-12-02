@@ -244,7 +244,7 @@ export async function summaryPage(pollId: string): Promise<void> {
           no.disabled = true;
           status.hidden = true;
           try {
-            const r = await request<{ warnings: string[] }>("POST", `/api/polls/${d.poll.id}/announce`, { mention: mention.checked, event: null });
+            const r = await request<{ warnings: string[] }>("POST", `/api/polls/${d.poll.id}/announce`, { mention: mention.checked, everyone: tooManyToMention(d) && mention.checked, event: null });
             dialog.close();
             showSupport = true;
             await reload(notice(r.warnings.length ? "warn" : "ok", tr("確定のお知らせをチャンネルに投稿しました。", "Posted the announcement to the channel."), ...r.warnings.map((w) => ` ${w}`)));
@@ -591,7 +591,7 @@ function announcePanel(d: PollData, openMode: AnnounceMode, draft: AnnounceDraft
         post.disabled = true;
         status.textContent = tr("投稿しています…", "Posting…");
         try {
-          const r = await request<{ warnings: string[] }>("POST", `/api/polls/${d.poll.id}/announce`, { mention: mention.checked, event: ev?.value() ?? null });
+          const r = await request<{ warnings: string[] }>("POST", `/api/polls/${d.poll.id}/announce`, { mention: mention.checked, everyone: tooManyToMention(d) && mention.checked, event: ev?.value() ?? null });
           setMode(null);
           done(notice(r.warnings.length ? "warn" : "ok", tr("確定のお知らせをチャンネルに投稿しました。", "Posted the announcement to the channel."), ...r.warnings.map((w) => ` ${w}`)), true);
         } catch (e) {

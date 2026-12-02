@@ -144,7 +144,6 @@ export async function editPage(pollId: string): Promise<void> {
     choices = d.choices.map((c) => ({ ...c }));
     slotsChanged = false;
     choicesChanged = false;
-    mentionEveryone = d.poll.mentionEveryone;
     reassign.clear();
     message = msg ?? null;
     draw();

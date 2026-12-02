@@ -370,9 +370,12 @@ describe("主催者だけの操作", () => {
     await db().prepare("UPDATE polls SET target_type = 'manual', target_id = NULL WHERE id = ?").bind(s.pollId).run();
     const org = await login(s.pollId, ORGANIZER, "organizer", "edit");
     await call(jsonReq("POST", `/api/polls/${s.pollId}/fix`, { slotId: s.slotIds[0], event: null }, org));
-    await call(jsonReq("POST", `/api/polls/${s.pollId}/announce`, { mention: true }, org));
+    await call(jsonReq("POST", `/api/polls/${s.pollId}/announce`, { mention: true, everyone: true }, org));
     await call(jsonReq("POST", `/api/polls/${s.pollId}/announce`, { mention: false }, org));
+    // 画面で @everyone を見ていない（everyone なし）なら、参加者が 20 人を超えていても @everyone にはしない
+    await call(jsonReq("POST", `/api/polls/${s.pollId}/announce`, { mention: true }, org));
     const posts = calls.filter((c) => c.method === "POST" && c.path === `/channels/${CHANNEL}/messages`).map((c) => c.body as { content: string; allowed_mentions: unknown });
+    expect(posts[2]!.content).not.toMatch(/<@\d+>|@everyone/);
     expect(posts[0]!.content).toContain("@everyone");
     expect(posts[0]!.content).not.toMatch(/<@\d+>/);
     expect(posts[0]!.allowed_mentions).toEqual({ parse: ["everyone"], replied_user: false });

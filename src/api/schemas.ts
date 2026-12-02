@@ -125,6 +125,9 @@ export const FixBody = v.strictObject({
  */
 export const AnnounceBody = v.strictObject({
   mention: v.boolean(),
+  // 手動の調整で参加者が多く 1 人ずつメンションできないとき、画面で「@everyone にメンションしてお知らせする」を見て選んだか（§5.5）。
+  // 画面を開いたあとで参加者の数が変わっても、画面に出ていなかった @everyone にはしない
+  everyone: v.optional(v.boolean()),
   event: v.optional(v.nullable(EventBody)),
 });
 

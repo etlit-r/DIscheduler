@@ -61,7 +61,11 @@ export async function runDayReminder(env: Env, scheduledTime: number): Promise<v
   // 上限を超えた分は、次の分の回で送る（ログ用に残りがあるかを残す）
   const deferred = due.length > DAY_REMINDER_MAX_PER_RUN;
   const targets = due.slice(0, DAY_REMINDER_MAX_PER_RUN);
-  const participants = await manualParticipants(db, targets);
+  // 読めなくても、ほかの調整のリマインドは送る（手動の調整はメンションなしになる）
+  const participants = await manualParticipants(db, targets).catch(async (e) => {
+    await logError(env, "day_reminder_participants_failed", e, {});
+    return new Map<string, string[]>();
+  });
 
   let sent = 0;
   let failed = 0;

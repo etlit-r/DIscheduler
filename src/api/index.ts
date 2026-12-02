@@ -821,9 +821,9 @@ polls.post("/:id/announce", async (c) => {
     return at !== null && at <= now;
   });
   const lateIds = new Set(late.map((s) => s.id));
-  // 手動の調整で参加者が多く 1 人ずつメンションできないときは、画面のチェック（「@everyone にメンションしてお知らせする」）で選んだとおり @everyone にする
+  // 手動の調整で参加者が多く 1 人ずつメンションできないときは、画面のチェック（「@everyone にメンションしてお知らせする」）で選んだときだけ @everyone にする
   const message = buildFixedMessage(
-    { ...poll, mention_everyone: 1 },
+    { ...poll, mention_everyone: body.everyone ? 1 : 0 },
     fixed.map((s) => ({
       when: slotWhen(s, poll.lang),
       note: lateIds.has(s.id) ? translator(poll.lang)(`<t:${s.start_at}:R>に始まります`, `starts <t:${s.start_at}:R>`) : null,
