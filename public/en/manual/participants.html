@@ -82,12 +82,13 @@
           <li>The method can't be changed after publishing. You can still add and remove participants.</li>
           <li>A poll can have up to 100 participants. If there would be more, narrow it down with a role.</li>
         </ul>
-        <p class="note">We recommend choosing participants with "Automatic" and a role. Then only that role's members are notified when the poll is published and in <a href="/en/manual/summary#day-reminder">event reminders</a>. Without a role, everyone in the channel is notified with @everyone.</p>
+        <p class="note">We recommend choosing participants with "Automatic" and a role. Then only that role's members are notified when the poll is published and in <a href="/en/manual/summary#day-reminder">event reminders</a>. With "Automatic" and no role, everyone in the channel is notified with @everyone (polls whose participants were chosen with "Manual" mention each participant instead).</p>
 
         <h2 id="edit">Add and remove participants</h2>
         <ul>
           <li>Type a name in "Add members", press [Search] and add the person from the results.</li>
           <li>Remove someone with [Delete] in the participant list. They can no longer open the poll's pages from that moment.</li>
+          <li>For polls whose participants were chosen with "Manual", announcements mention each participant. With more than 20 participants they can't be mentioned one by one, so "Mention @everyone instead" appears in the Participants section. Check it and save to mention @everyone; otherwise, announcements are posted without a mention.</li>
         </ul>
 
         <h2 id="join-policy">When a non-participant presses [Answer]</h2>
@@ -95,7 +96,7 @@
           <li><strong>Anyone who can see the channel is added as a participant and can answer</strong> (default): if the person is a server member who can see the poll message's channel, they are added as a participant and can answer.</li>
           <li><strong>They can't answer</strong>: they see "This poll is set so that only participants can answer".</li>
         </ul>
-        <p>If you change this setting after publishing and save, a pop-up asks you to re-announce the poll (if you close it with [Later], you can still re-announce from the note at the top of the page). Pressing it replies to the poll message and mentions the participants' role (or @everyone without one). Up to 5 times per hour.</p>
+        <p>If you change this setting after publishing and save, a pop-up asks you to re-announce the poll (if you close it with [Later], you can still re-announce from the note at the top of the page). Pressing it replies to the poll message and mentions the participants' role (each participant if they were chosen with "Manual", or @everyone otherwise). Up to 5 times per hour.</p>
 
         <h2 id="auto-fail">When participants aren't added automatically</h2>
         <p>If the bot's Server Members Intent isn't available, participants can't be collected automatically. The poll then switches to "Choose manually" and the page tells you so. Search for people by name and add them.</p>

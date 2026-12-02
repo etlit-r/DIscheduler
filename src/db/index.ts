@@ -27,6 +27,8 @@ export interface PollRow {
   /** 予定のリマインドを送る時（0〜23。調整のタイムゾーン） */
   remind_hour: number;
   choices_changed_at: number | null;
+  /** 手動の調整で参加者が LIMITS.manualMentionMax 人を超えたとき、お知らせで @everyone をメンションするか（1 = する。§5.5） */
+  mention_everyone: number;
   /** 調整の言語（§6.12）。チャンネルに投稿するメッセージの言語 */
   lang: Lang;
   created_at: number;

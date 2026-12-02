@@ -237,6 +237,7 @@ polls.get("/:id", async (c) => {
       choicesChangedAt: poll.choices_changed_at,
       remindDayOffset: poll.remind_day_offset,
       remindHour: poll.remind_hour,
+      mentionEveryone: poll.mention_everyone === 1,
     },
     me: {
       userId: session.user_id,
@@ -311,6 +312,10 @@ polls.patch("/:id", async (c) => {
   if (body.remindHour !== undefined) {
     sets.push("remind_hour = ?");
     binds.push(body.remindHour);
+  }
+  if (body.mentionEveryone !== undefined) {
+    sets.push("mention_everyone = ?");
+    binds.push(body.mentionEveryone ? 1 : 0);
   }
   if (body.joinPolicy !== undefined) {
     sets.push("join_policy = ?");
@@ -609,9 +614,10 @@ polls.post("/:id/publish", async (c) => {
         .run();
     },
   });
-  // 募集を始めたことを、ロール（ロールがなければ @everyone）へのメンションで知らせる（§5.5）。
+  // 募集を始めたことを、ロール（手動なら参加者 1 人ずつ、どちらでもなければ @everyone）へのメンションで知らせる（§5.5）。
   // 投稿し直しのときは知らせない。失敗しても公開そのものは済んでいるので、エラーにはしない
-  await discord(c.env, "POST", `/channels/${posted.poll.channel_id}/messages`, buildAnnounceMessage(posted.poll, messageId)).catch(() => undefined);
+  const announce = buildAnnounceMessage(posted.poll, messageId, posted.participants.map((p) => p.user_id));
+  await discord(c.env, "POST", `/channels/${posted.poll.channel_id}/messages`, announce).catch(() => undefined);
   return c.json({ ok: true, redirect: `/p/${poll.id}/done?kind=published` });
 });
 
@@ -799,7 +805,7 @@ polls.post("/:id/announce", async (c) => {
   if (!(await hitRateLimit(db, `announce:${poll.id}`, 10, 3600, now))) throw new AppError(429, "rate_limited", msg("確定のお知らせは 1 時間に 10 回までです。", "You can announce dates up to 10 times per hour."));
 
   const warnings: Msg[] = [];
-  // メンションは公開時のお知らせと同じ（ロールの調整はそのロール、それ以外は @everyone。§5.5）。
+  // メンションは公開時のお知らせと同じ（ロールの調整はそのロール、手動の調整は参加者 1 人ずつ、それ以外は @everyone。§5.5）。
   // ロールや @everyone への通知が続かないよう、メンションは 1 つの調整につき 1 時間に MENTION_LIMIT 回まで（投稿できたときだけ数える）
   const MENTION_KEY = `fix-mention:${poll.id}`;
   let mention = body.mention;
@@ -815,14 +821,16 @@ polls.post("/:id/announce", async (c) => {
     return at !== null && at <= now;
   });
   const lateIds = new Set(late.map((s) => s.id));
+  // 手動の調整で参加者が多く 1 人ずつメンションできないときは、画面のチェック（「@everyone にメンションしてお知らせする」）で選んだときだけ @everyone にする
   const message = buildFixedMessage(
-    poll,
+    { ...poll, mention_everyone: body.everyone ? 1 : 0 },
     fixed.map((s) => ({
       when: slotWhen(s, poll.lang),
       note: lateIds.has(s.id) ? translator(poll.lang)(`<t:${s.start_at}:R>に始まります`, `starts <t:${s.start_at}:R>`) : null,
     })),
     cancelled.map((s) => slotWhen(s, poll.lang)),
     mention,
+    await manualParticipantIds(db, poll, mention),
   );
   try {
     await discord(c.env, "POST", `/channels/${poll.channel_id}/messages`, message);
@@ -937,7 +945,7 @@ async function upsertEvent(
 }
 
 // 調整の再通知（主催者。§5.5）。参加者以外の回答の設定を変えたあとなどに、募集メッセージへの返信で、
-// 参加者のロール（なければ @everyone）にメンションして知らせ直す。通知が続かないよう、1 つの調整につき 1 時間に MENTION_LIMIT 回まで
+// 参加者のロール（手動なら参加者 1 人ずつ、どちらでもなければ @everyone）にメンションして知らせ直す。通知が続かないよう、1 つの調整につき 1 時間に MENTION_LIMIT 回まで
 polls.post("/:id/renotify", async (c) => {
   requireOrganizer(c);
   const { poll } = c.var;
@@ -951,13 +959,20 @@ polls.post("/:id/renotify", async (c) => {
   if (!(await hitRateLimit(c.env.DB, `renotify:${poll.id}`, MENTION_LIMIT, 3600, now))) {
     throw new AppError(429, "rate_limited", msg(`調整の再通知は 1 時間に ${MENTION_LIMIT} 回までです。`, `You can re-announce a poll up to ${MENTION_LIMIT} times per hour.`));
   }
+  const participantIds = await manualParticipantIds(c.env.DB, poll, true);
   try {
-    await discord(c.env, "POST", `/channels/${poll.channel_id}/messages`, buildRenotifyMessage(poll, poll.message_id));
+    await discord(c.env, "POST", `/channels/${poll.channel_id}/messages`, buildRenotifyMessage(poll, poll.message_id, participantIds));
   } catch {
     throw new AppError(502, "discord_failed", msg("再通知を投稿できませんでした。Bot がこのチャンネルに投稿できるか確認してください。", "Couldn't post the re-announcement. Check that the bot can post in this channel."));
   }
   return c.json({ ok: true });
 });
+
+/** 参加者を手動で決めた調整で、お知らせにメンションする参加者の ID（ほかの調整はロールか @everyone をメンションするので読まない） */
+async function manualParticipantIds(db: D1Database, poll: PollRow, mention: boolean): Promise<string[]> {
+  if (!mention || poll.target_type !== "manual") return [];
+  return (await getParticipants(db, poll.id)).map((p) => p.user_id);
+}
 
 polls.post("/:id/remind", async (c) => {
   requireOrganizer(c);

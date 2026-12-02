@@ -2,7 +2,7 @@
 import { loadPoll, request, type PollData } from "../lib/api";
 import { choiceMark, dateTimeText, donationLine, memberMatrix, mountViewerTzSwitch, rememberDonation, showError, slotText, STATUS_LABEL, statusBanner, syncPanel, viewerTimeZone, errorText } from "../ui/common";
 import { h, lineIcon, notice, render, setTitle } from "../lib/dom";
-import { bestSlotIds, compareSlots, reminderAt, tally, UNANSWERED } from "../../../src/shared/model";
+import { bestSlotIds, compareSlots, LIMITS, reminderAt, tally, UNANSWERED } from "../../../src/shared/model";
 import { tr } from "../lib/i18n";
 
 /** 確定・確定の取り消しのあと、次に押せるまでの時間 */
@@ -231,7 +231,7 @@ export async function summaryPage(pollId: string): Promise<void> {
     const d = data;
     const status = h("p", { class: "dialog-error", role: "alert" });
     status.hidden = true;
-    const mention = h("input", { type: "checkbox", id: "dialog-mention", checked: true });
+    const mention = h("input", { type: "checkbox", id: "dialog-mention", checked: defaultMention(d) });
     const dialog = h("dialog", { class: "modal", aria: { labelledby: "announce-dialog-title" } });
     const no = h("button", { type: "button", class: "btn btn-secondary", onClick: () => dialog.close() }, tr("いいえ", "No"));
     const yes: HTMLButtonElement = h(
@@ -244,7 +244,7 @@ export async function summaryPage(pollId: string): Promise<void> {
           no.disabled = true;
           status.hidden = true;
           try {
-            const r = await request<{ warnings: string[] }>("POST", `/api/polls/${d.poll.id}/announce`, { mention: mention.checked, event: null });
+            const r = await request<{ warnings: string[] }>("POST", `/api/polls/${d.poll.id}/announce`, { mention: mention.checked, everyone: tooManyToMention(d) && mention.checked, event: null });
             dialog.close();
             showSupport = true;
             await reload(notice(r.warnings.length ? "warn" : "ok", tr("確定のお知らせをチャンネルに投稿しました。", "Posted the announcement to the channel."), ...r.warnings.map((w) => ` ${w}`)));
@@ -275,7 +275,7 @@ export async function summaryPage(pollId: string): Promise<void> {
     dialog.append(
       h("h2", { id: "announce-dialog-title", class: "modal-title" }, tr("確定をお知らせしますか？", "Announce the confirmed dates?")),
       h("p", {}, tr("確定した日時を、チャンネルにお知らせします。あとから「確定のお知らせ」の欄の［確定をお知らせする］で投稿することもできます。", "The confirmed dates are announced to the channel. You can also post it later with [Announce the dates] under \"Announcement\".")),
-      h("div", { class: "field-inline field-check" }, mention, h("label", { for: "dialog-mention" }, d.poll.targetType === "role" ? tr("参加者のロールにメンションしてお知らせする", "Mention the participants' role in the announcement") : tr("@everyone にメンションしてお知らせする", "Mention @everyone in the announcement"))),
+      h("div", { class: "field-inline field-check" }, mention, h("label", { for: "dialog-mention" }, mentionLabel(d))),
       status,
       h("div", { class: "row row-end" }, no, yes),
     );
@@ -377,6 +377,38 @@ export async function summaryPage(pollId: string): Promise<void> {
 }
 
 /** 確定した日時のリマインドの予定（§5.7） */
+/** 手動の調整で、参加者が多く 1 人ずつメンションできないか（§5.5） */
+function tooManyToMention(d: PollData): boolean {
+  return d.poll.targetType === "manual" && d.participants.length > LIMITS.manualMentionMax;
+}
+
+/** 確定のお知らせのメンションのチェックの最初の状態。1 人ずつメンションできないときは、編集画面で選んだ @everyone の設定に合わせる */
+function defaultMention(d: PollData): boolean {
+  return tooManyToMention(d) ? d.poll.mentionEveryone : true;
+}
+
+/** 確定のお知らせのメンションの説明（メンションする相手は公開時のお知らせと同じ。§4.3、§5.5） */
+function mentionLabel(d: PollData): HTMLElement | string {
+  if (d.poll.targetType === "role") return tr("参加者のロールにメンションしてお知らせする", "Mention the participants' role in the announcement");
+  if (tooManyToMention(d)) {
+    return h(
+      "span",
+      {},
+      tr("@everyone にメンションしてお知らせする", "Mention @everyone in the announcement"),
+      h(
+        "span",
+        { class: "muted small" },
+        tr(
+          `（参加者が ${LIMITS.manualMentionMax} 人を超えているため、1 人ずつはメンションできません）`,
+          ` (participants can't be mentioned one by one because there are more than ${LIMITS.manualMentionMax})`,
+        ),
+      ),
+    );
+  }
+  if (d.poll.targetType === "manual") return tr("参加者を 1 人ずつメンションしてお知らせする", "Mention each participant in the announcement");
+  return tr("@everyone にメンションしてお知らせする", "Mention @everyone in the announcement");
+}
+
 function reminderLabel(d: PollData, s: PollData["slots"][number], tz: string): string {
   const at = reminderAt(s, d.poll.timezone, d.poll.remindDayOffset, d.poll.remindHour);
   if (at !== null) return tr(`リマインド: ${dateTimeText(at, tz)}`, `Reminder: ${dateTimeText(at, tz)}`);
@@ -546,7 +578,7 @@ function announcePanel(d: PollData, openMode: AnnounceMode, draft: AnnounceDraft
   }
 
   // 入力欄: メンションと Discord イベント
-  const mention = h("input", { type: "checkbox", id: "announce-mention", checked: draft.mention ?? true });
+  const mention = h("input", { type: "checkbox", id: "announce-mention", checked: draft.mention ?? defaultMention(d) });
   mention.addEventListener("change", () => (draft.mention = mention.checked));
   const ev = fixed.length ? eventFields(d, draft) : null;
   const status = h("p", { role: "status", class: "muted" });
@@ -559,7 +591,7 @@ function announcePanel(d: PollData, openMode: AnnounceMode, draft: AnnounceDraft
         post.disabled = true;
         status.textContent = tr("投稿しています…", "Posting…");
         try {
-          const r = await request<{ warnings: string[] }>("POST", `/api/polls/${d.poll.id}/announce`, { mention: mention.checked, event: ev?.value() ?? null });
+          const r = await request<{ warnings: string[] }>("POST", `/api/polls/${d.poll.id}/announce`, { mention: mention.checked, everyone: tooManyToMention(d) && mention.checked, event: ev?.value() ?? null });
           setMode(null);
           done(notice(r.warnings.length ? "warn" : "ok", tr("確定のお知らせをチャンネルに投稿しました。", "Posted the announcement to the channel."), ...r.warnings.map((w) => ` ${w}`)), true);
         } catch (e) {
@@ -576,7 +608,7 @@ function announcePanel(d: PollData, openMode: AnnounceMode, draft: AnnounceDraft
     title,
     summary,
     h("p", { class: "muted small" }, tr("確定した日時と取り消した日時を、チャンネルにまとめてお知らせします。", "The confirmed and cancelled dates are announced to the channel in one message.")),
-    h("div", { class: "field-inline field-check" }, mention, h("label", { for: "announce-mention" }, d.poll.targetType === "role" ? tr("参加者のロールにメンションしてお知らせする", "Mention the participants' role in the announcement") : tr("@everyone にメンションしてお知らせする", "Mention @everyone in the announcement"))),
+    h("div", { class: "field-inline field-check" }, mention, h("label", { for: "announce-mention" }, mentionLabel(d))),
     ev ? ev.element : null,
     h("div", { class: "row row-end" }, h("button", { type: "button", class: "btn btn-secondary", onClick: () => setMode(null) }, tr("キャンセル", "Cancel")), post),
     status,

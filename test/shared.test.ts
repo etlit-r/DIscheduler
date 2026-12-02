@@ -4,7 +4,7 @@ import { bestSlotIds, effectiveStatus, tally } from "../src/shared/model";
 import { donationNote, isSafeChoiceText, KOFI_DONATION_NOTE, sanitizeDisplayName, sanitizeLine } from "../src/shared/text";
 import { epochToZoned, formatSlot, formatSlotTime, nextCronAt, zonedToEpoch } from "../src/shared/time";
 import { canViewChannel } from "../src/discord/members";
-import { buildDayReminderMessage, buildDeletedMessage, buildFixedMessage, buildPollMessage, escapeMarkdown, pickShownSlots } from "../src/discord/messages";
+import { buildDayReminderMessage, buildDeletedMessage, buildFixedMessage, buildMentionMessage, buildPollMessage, escapeMarkdown, pickShownSlots } from "../src/discord/messages";
 
 describe("集計と最有力候補（§6.9.3）", () => {
   const choices = [
@@ -185,8 +185,8 @@ describe("チャンネルに投稿するメッセージの言語（§6.12）", (
     expect(text).toContain('"label":"Answer"');
     expect(text).not.toMatch(/[ぁ-ん]/);
     expect(JSON.stringify(buildDeletedMessage(poll))).not.toMatch(/[ぁ-ん]/);
-    expect(JSON.stringify(buildFixedMessage(poll, [{ when: "<t:1:F>", note: null }], [], true))).not.toMatch(/[ぁ-ん]/);
-    expect(JSON.stringify(buildDayReminderMessage(poll, { startAt: 1900000000, allDay: true, timezone: "Asia/Tokyo" }))).toContain("(all day)");
+    expect(JSON.stringify(buildFixedMessage(poll, [{ when: "<t:1:F>", note: null }], [], true, []))).not.toMatch(/[ぁ-ん]/);
+    expect(JSON.stringify(buildDayReminderMessage(poll, { startAt: 1900000000, allDay: true, timezone: "Asia/Tokyo" }, []))).toContain("(all day)");
   });
   it("日本語の調整は、これまでどおり日本語で書く", () => {
     const text = JSON.stringify(buildPollMessage({ poll: { ...poll, lang: "ja" }, slots: [], choices: [], participants: [], answers: [], now: 1800000000 }));
@@ -233,5 +233,18 @@ describe("募集メッセージの候補の省略（§5.5）", () => {
     // s0〜s2 が同じ成績で★（3 件）。s6・s7 は確定
     const tl = tally(s, choices as never, ["s0", "s1", "s2"].map((slotId) => ({ slotId, userId: "a", choiceId: "ok" })).concat([{ slotId: "s3", userId: "a", choiceId: "ng" }]));
     expect(pickShownSlots(slots, tl, bestSlotIds(s, tl)).map((x) => x.id)).toEqual(["s0", "s1", "s2", "s6", "s7"]);
+  });
+});
+
+describe("ユーザーへのメンション", () => {
+  it("本文が 2000 文字を超えないよう、収まる分だけメンションし、書いた人だけを許可する", () => {
+    const ids = Array.from({ length: 100 }, (_, i) => String(400000000000000100n + BigInt(i)));
+    const m = buildMentionMessage("x".repeat(100), ids);
+    expect(m.content.length).toBeLessThanOrEqual(2000);
+    expect(m.content.endsWith(">")).toBe(true);
+    const written = [...m.content.matchAll(/<@(\d+)>/g)].map((x) => x[1]);
+    expect(m.allowed_mentions.users).toEqual(written);
+    expect(written.length).toBeGreaterThan(50);
+    expect(written.length).toBeLessThan(100);
   });
 });

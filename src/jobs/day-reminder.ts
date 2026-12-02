@@ -14,7 +14,7 @@ export const REMINDER_CRON = "0-4 * * * *";
 
 /**
  * 1 回の実行で送る数の上限。無料プランでは、Discord への送信（サブリクエスト）と D1 の問い合わせが、
- * それぞれ 1 回の実行あたり 50 回まで。対象の読み込み 1 文と、1 件ごとに権利の取得 1 文・送信 1 回を使う
+ * それぞれ 1 回の実行あたり 50 回まで。対象の読み込み 1 文と、手動の調整の参加者の読み込み 1 文、1 件ごとに権利の取得 1 文・送信 1 回を使う
  */
 export const DAY_REMINDER_MAX_PER_RUN = 20;
 
@@ -28,7 +28,7 @@ const LOOKAHEAD = 2 * DAY + 2 * HOUR;
 /** 1 回に読み込む予定の数の上限（送る時刻を過ぎていないものも含まれるため、送る数より多めに読む） */
 const MAX_CANDIDATES = 200;
 
-type Target = Pick<PollRow, "id" | "guild_id" | "channel_id" | "message_id" | "title" | "target_type" | "target_id" | "timezone" | "remind_day_offset" | "remind_hour" | "lang"> & {
+type Target = Pick<PollRow, "id" | "guild_id" | "channel_id" | "message_id" | "title" | "target_type" | "target_id" | "mention_everyone" | "timezone" | "remind_day_offset" | "remind_hour" | "lang"> & {
   slot_id: string;
   start_at: number;
   all_day: number;
@@ -48,7 +48,7 @@ export async function runDayReminder(env: Env, scheduledTime: number): Promise<v
   // 送る時刻は調整ごとの設定とタイムゾーンで決まるので、読み込んだあとで絞り込む
   const rows = await db
     .prepare(
-      "SELECT s.id AS slot_id, p.id, p.guild_id, p.channel_id, p.message_id, p.title, p.target_type, p.target_id, p.timezone, p.lang, " +
+      "SELECT s.id AS slot_id, p.id, p.guild_id, p.channel_id, p.message_id, p.title, p.target_type, p.target_id, p.mention_everyone, p.timezone, p.lang, " +
         "p.remind_day_offset, p.remind_hour, s.start_at, s.all_day " +
         "FROM slots s JOIN polls p ON p.id = s.poll_id " +
         "WHERE s.fixed_at IS NOT NULL AND s.start_at > ? AND s.start_at <= ? AND p.status = 'fixed' " +
@@ -61,6 +61,11 @@ export async function runDayReminder(env: Env, scheduledTime: number): Promise<v
   // 上限を超えた分は、次の分の回で送る（ログ用に残りがあるかを残す）
   const deferred = due.length > DAY_REMINDER_MAX_PER_RUN;
   const targets = due.slice(0, DAY_REMINDER_MAX_PER_RUN);
+  // 読めなくても、ほかの調整のリマインドは送る（手動の調整はメンションなしになる）
+  const participants = await manualParticipants(db, targets).catch(async (e) => {
+    await logError(env, "day_reminder_participants_failed", e, {});
+    return new Map<string, string[]>();
+  });
 
   let sent = 0;
   let failed = 0;
@@ -72,7 +77,12 @@ export async function runDayReminder(env: Env, scheduledTime: number): Promise<v
       .run();
     if (claimed.meta.changes !== 1) continue;
     try {
-      await discord(env, "POST", `/channels/${t.channel_id}/messages`, buildDayReminderMessage(t, { startAt: t.start_at, allDay: t.all_day === 1, timezone: t.timezone }));
+      await discord(
+        env,
+        "POST",
+        `/channels/${t.channel_id}/messages`,
+        buildDayReminderMessage(t, { startAt: t.start_at, allDay: t.all_day === 1, timezone: t.timezone }, participants.get(t.id) ?? []),
+      );
       sent++;
     } catch (e) {
       // チャンネルが消えている・Bot が投稿できない（403・404）ときも、ほかの調整の処理は続ける
@@ -83,4 +93,24 @@ export async function runDayReminder(env: Env, scheduledTime: number): Promise<v
     }
   }
   console.log(JSON.stringify({ event: "day_reminder", sent, deferred, failed }));
+}
+
+/**
+ * 参加者を手動で決めた調整の参加者 ID（調整ごと）。手動の調整は @everyone ではなく参加者 1 人ずつをメンションするため（§5.7）。
+ * D1 の問い合わせの数を増やさないよう、対象の調整の分を 1 文でまとめて読む
+ */
+async function manualParticipants(db: D1Database, targets: readonly Target[]): Promise<Map<string, string[]>> {
+  const ids = [...new Set(targets.filter((t) => t.target_type === "manual").map((t) => t.id))];
+  const map = new Map<string, string[]>();
+  if (!ids.length) return map;
+  const rows = await db
+    .prepare(`SELECT poll_id, user_id FROM participants WHERE poll_id IN (${ids.map(() => "?").join(",")}) ORDER BY poll_id, user_id`)
+    .bind(...ids)
+    .all<{ poll_id: string; user_id: string }>();
+  for (const r of rows.results) {
+    const list = map.get(r.poll_id);
+    if (list) list.push(r.user_id);
+    else map.set(r.poll_id, [r.user_id]);
+  }
+  return map;
 }

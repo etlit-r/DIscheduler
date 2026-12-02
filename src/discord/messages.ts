@@ -2,7 +2,7 @@
 // 個人ごとの回答は載せず、候補ごとの「参加できる」区分の人数と回答率だけを出す。
 // チャンネルの全員が読むので、言語は見る人ごとではなく、調整の言語（polls.lang。§6.12）で書く。
 import type { ChoiceRow, ParticipantRow, PollRow, SlotRow, AnswerRow } from "../db";
-import { bestSlotIds, compareSlots, effectiveStatus, tally, type SlotTally } from "../shared/model";
+import { bestSlotIds, compareSlots, effectiveStatus, LIMITS, tally, type SlotTally } from "../shared/model";
 import { formatDate } from "../shared/time";
 import { translator, type Lang } from "../shared/i18n";
 
@@ -155,33 +155,54 @@ export function buildDeletedMessage(poll: Pick<PollRow, "title" | "lang">) {
 }
 
 /** ユーザーへのメンション付きのお知らせ（メンションは指定したユーザーだけに限る。security-design E-3） */
-export function buildMentionMessage(text: string, userIds: string[]) {
-  const ids = userIds.slice(0, 100);
-  return {
-    content: `${text}\n${ids.map((id) => `<@${id}>`).join(" ")}`.slice(0, 2000),
-    allowed_mentions: { parse: [] as string[], users: ids },
-  };
+export function buildMentionMessage(text: string, userIds: readonly string[]) {
+  const { content, ids } = appendUserMentions(text, userIds);
+  return { content, allowed_mentions: { parse: [] as string[], users: ids } };
+}
+
+/**
+ * 本文の最後の行にユーザーへのメンションを並べる。max 人まで、かつ Discord の上限（本文 2000 文字、allowed_mentions.users 100 人）に
+ * 収まる分だけ入れ、本文に書いた人だけを ids として返す（途中で切れたメンションを残さない）
+ */
+function appendUserMentions(text: string, userIds: readonly string[]): { content: string; ids: string[] } {
+  const ids: string[] = [];
+  let content = text.slice(0, 2000);
+  let sep = "\n";
+  for (const id of new Set(userIds)) {
+    if (ids.length >= 100) break;
+    if (!/^\d{17,20}$/.test(id)) continue;
+    const add = `${sep}<@${id}>`;
+    if (content.length + add.length > 2000) break;
+    content += add;
+    ids.push(id);
+    sep = " ";
+  }
+  return { content, ids };
 }
 
 /**
  * 募集を始めたお知らせ（§5.5）。募集メッセージへの返信として、募集メッセージとは別に投稿する。
- * 参加者をロールで決めた調整はそのロールを、それ以外は @everyone をメンションする（security-design E-3）。
+ * 参加者をロールで決めた調整はそのロールを、手動で決めた調整は参加者 1 人ずつを、それ以外は @everyone をメンションする（security-design E-3）。
  * Bot に「@everyone、@here、全てのロールにメンション」の権限がないサーバーでは、@everyone は文字だけが出て通知されない
  */
-export function buildAnnounceMessage(poll: Pick<PollRow, "title" | "target_type" | "target_id" | "lang">, pollMessageId: string) {
+export function buildAnnounceMessage(poll: Pick<PollRow, "title" | "target_type" | "target_id" | "mention_everyone" | "lang">, pollMessageId: string, participantIds: readonly string[]) {
   const t = translator(poll.lang);
   const text = t(
     `**${pollTitle(poll)}** の募集を始めました。募集メッセージの［回答する］から入力できます。`,
     `**${pollTitle(poll)}** is now open. Press [Answer] on the poll message to enter your availability.`,
   );
-  return withPollMention(poll, text, pollMessageId);
+  return withPollMention(poll, text, pollMessageId, participantIds);
 }
 
 /**
  * 調整の再通知（§5.5）。参加者以外の回答の設定を変えたあとなどに、主催者が［調整の再通知］で投稿する。
- * 募集を始めたお知らせと同じく、募集メッセージへの返信で、参加者のロール（なければ @everyone）をメンションする
+ * 募集を始めたお知らせと同じく、募集メッセージへの返信で、参加者のロール（手動なら参加者 1 人ずつ、どちらでもなければ @everyone）をメンションする
  */
-export function buildRenotifyMessage(poll: Pick<PollRow, "title" | "target_type" | "target_id" | "lang" | "join_policy">, pollMessageId: string) {
+export function buildRenotifyMessage(
+  poll: Pick<PollRow, "title" | "target_type" | "target_id" | "mention_everyone" | "lang" | "join_policy">,
+  pollMessageId: string,
+  participantIds: readonly string[],
+) {
   const t = translator(poll.lang);
   const who =
     poll.join_policy === "open"
@@ -191,7 +212,7 @@ export function buildRenotifyMessage(poll: Pick<PollRow, "title" | "target_type"
     `**${pollTitle(poll)}** の回答を受け付けています。${who}募集メッセージの［回答する］から入力できます。`,
     `**${pollTitle(poll)}** is accepting answers. ${who} Press [Answer] on the poll message to enter your availability.`,
   );
-  return withPollMention(poll, text, pollMessageId);
+  return withPollMention(poll, text, pollMessageId, participantIds);
 }
 
 /**
@@ -200,8 +221,9 @@ export function buildRenotifyMessage(poll: Pick<PollRow, "title" | "target_type"
  * 募集メッセージがあれば、その返信にしてリンクも添える
  */
 export function buildDayReminderMessage(
-  poll: Pick<PollRow, "title" | "target_type" | "target_id" | "guild_id" | "channel_id" | "message_id" | "lang">,
+  poll: Pick<PollRow, "title" | "target_type" | "target_id" | "mention_everyone" | "guild_id" | "channel_id" | "message_id" | "lang">,
   when: { startAt: number; allDay: boolean; timezone: string },
+  participantIds: readonly string[],
 ) {
   const t = translator(poll.lang);
   const link = poll.message_id ? `\n${messageLink(poll.guild_id, poll.channel_id, poll.message_id)}` : "";
@@ -209,18 +231,20 @@ export function buildDayReminderMessage(
   const text = when.allDay
     ? t(`**${title}** は ${formatDate(when.startAt, when.timezone)} です（終日）。${link}`, `**${title}** is on ${formatDate(when.startAt, when.timezone, "en")} (all day).${link}`)
     : t(`**${title}** は <t:${when.startAt}:f> からです。${link}`, `**${title}** starts at <t:${when.startAt}:f>.${link}`);
-  return withPollMention(poll, text, poll.message_id);
+  return withPollMention(poll, text, poll.message_id, participantIds);
 }
 
 /**
  * 確定のお知らせ（§4.3）。いま確定している日時と、前回のお知らせのあとに取り消した日時をまとめて書く。
- * mention のときは、公開時のお知らせ（§5.5）と同じく、参加者をロールで決めた調整はそのロールを、それ以外は @everyone をメンションする
+ * mention のときは、公開時のお知らせ（§5.5）と同じく、参加者をロールで決めた調整はそのロールを、手動で決めた調整は参加者 1 人ずつを、
+ * それ以外は @everyone をメンションする
  */
 export function buildFixedMessage(
-  poll: Pick<PollRow, "title" | "target_type" | "target_id" | "lang">,
+  poll: Pick<PollRow, "title" | "target_type" | "target_id" | "mention_everyone" | "lang">,
   fixed: readonly { when: string; note: string | null }[],
   cancelled: readonly string[],
   mention: boolean,
+  participantIds: readonly string[],
 ) {
   const t = translator(poll.lang);
   const lines = [t(`**${pollTitle(poll)}** の日程のお知らせ`, `**${pollTitle(poll)}**: schedule update`)];
@@ -228,15 +252,38 @@ export function buildFixedMessage(
   else lines.push(t("確定している日時はありません。", "No dates are confirmed."));
   if (cancelled.length) lines.push(t("確定を取り消した日時:", "Cancelled dates:"), ...cancelled.map((w) => `・~~${w}~~`));
   const text = lines.join("\n");
-  return mention ? withPollMention(poll, text, null) : { content: text, allowed_mentions: { parse: [] as string[] } };
+  return mention ? withPollMention(poll, text, null, participantIds) : { content: text, allowed_mentions: { parse: [] as string[] } };
 }
 
-/** 参加者をロールで決めた調整はそのロールを、それ以外は @everyone を、本文の最後の行でメンションする（security-design E-3） */
-function withPollMention(poll: Pick<PollRow, "target_type" | "target_id">, text: string, replyTo: string | null) {
+/**
+ * お知らせのメンションの相手（security-design E-3）。
+ * 参加者をロールで決めた調整はそのロール、手動で決めた調整は参加者 1 人ずつ、それ以外は @everyone。
+ * 手動の調整で参加者が LIMITS.manualMentionMax 人を超えると 1 人ずつはメンションせず、主催者が選んでいれば（mention_everyone）@everyone、
+ * 選んでいなければメンションしない
+ */
+export function pollMentionTarget(poll: Pick<PollRow, "target_type" | "target_id" | "mention_everyone">, participantCount: number): "role" | "users" | "everyone" | "none" {
+  if (poll.target_type === "role" && poll.target_id && /^\d{17,20}$/.test(poll.target_id)) return "role";
+  if (poll.target_type !== "manual") return "everyone";
+  if (participantCount <= LIMITS.manualMentionMax) return "users";
+  return poll.mention_everyone === 1 ? "everyone" : "none";
+}
+
+/** 本文の最後の行で、pollMentionTarget の相手にメンションする。participantIds は手動の調整のときだけ使う */
+function withPollMention(poll: Pick<PollRow, "target_type" | "target_id" | "mention_everyone">, text: string, replyTo: string | null, participantIds: readonly string[]) {
   const reply = replyTo ? { message_reference: { message_id: replyTo, fail_if_not_exists: false } } : {};
-  const roleId = poll.target_type === "role" && poll.target_id && /^\d{17,20}$/.test(poll.target_id) ? poll.target_id : null;
-  if (roleId) return { content: `${text}\n<@&${roleId}>`, allowed_mentions: { parse: [] as string[], roles: [roleId], replied_user: false }, ...reply };
-  return { content: `${text}\n@everyone`, allowed_mentions: { parse: ["everyone"], replied_user: false }, ...reply };
+  const ids = [...new Set(participantIds)];
+  switch (pollMentionTarget(poll, ids.length)) {
+    case "role":
+      return { content: `${text}\n<@&${poll.target_id}>`, allowed_mentions: { parse: [] as string[], roles: [poll.target_id!], replied_user: false }, ...reply };
+    case "users": {
+      const m = appendUserMentions(text, ids);
+      return { content: m.content, allowed_mentions: { parse: [] as string[], users: m.ids, replied_user: false }, ...reply };
+    }
+    case "everyone":
+      return { content: `${text}\n@everyone`, allowed_mentions: { parse: ["everyone"], replied_user: false }, ...reply };
+    case "none":
+      return { content: text, allowed_mentions: { parse: [] as string[], replied_user: false }, ...reply };
+  }
 }
 
 export function messageLink(guildId: string, channelId: string, messageId: string): string {
