@@ -48,7 +48,9 @@ export const SLOT_LINES_FROM = 5;
 export const SLOT_LINES_SHOWN = 4;
 
 /**
- * 募集メッセージに出す候補を選ぶ。確定した候補 → ★の候補 → 回答のある候補を成績の良い順（★と同じ比べ方。§6.9.3。同じなら日時が早い順）、
+ * 募集メッセージに出す候補を選ぶ（募集中・締切後だけ。確定後は確定した日時だけを出すので使わない）。
+ * 確定した候補を先にするのは、確定した候補があるのに状態が確定でないときの備え（確定した候補があれば状態は確定になる）。
+ * 確定した候補 → ★の候補 → 回答のある候補を成績の良い順（★と同じ比べ方。§6.9.3。同じなら日時が早い順）、
  * の順に選び、日時順に並べる。確定した候補と★の候補は、合わせて SLOT_LINES_SHOWN 件を超えてもすべて入れる
  */
 export function pickShownSlots<T extends { id: string; start_at: number; fixed_at: number | null }>(slots: T[], tallies: Map<string, SlotTally>, best: ReadonlySet<string>): T[] {
@@ -85,7 +87,9 @@ export function buildPollMessage(d: MessageData) {
   if (poll.description) lines.push(escapeMarkdown(poll.description), "");
   // 確定した候補は複数のことがある（§4.3）
   const fixedSlots = slots.filter((s) => s.fixed_at !== null);
-  if (status === "fixed" && fixedSlots.length) {
+  // 確定後は確定した日時だけを出す（ほかの候補と最有力候補の★は出さない。すべての候補は［集計を見る］から見られる）
+  const showFixedOnly = status === "fixed" && fixedSlots.length > 0;
+  if (showFixedOnly) {
     for (const fixed of fixedSlots) {
       const ok = tl.get(fixed.id)?.ok ?? 0;
       lines.push(t(`**確定: ${slotLabel(fixed, L)}**（参加できる人: ${ok} 人）`, `**Confirmed: ${slotLabel(fixed, L)}** (available: ${ok})`));
@@ -96,21 +100,21 @@ export function buildPollMessage(d: MessageData) {
   } else if (poll.deadline_at) {
     lines.push(t(`締切: <t:${poll.deadline_at}:f>（<t:${poll.deadline_at}:R>）`, `Deadline: <t:${poll.deadline_at}:f> (<t:${poll.deadline_at}:R>)`));
   }
-  lines.push(
-    t(`回答: ${answered}/${participants.length} 名`, `Answered: ${answered}/${participants.length}`),
-    "",
-    t(`**候補**（${okLabel} の人数）`, `**Date options** (number of ${okLabel})`),
-  );
-  // 候補が多いとボタンまでスクロールしにくくなるので、5 件以上あるときは一部だけ出す（§5.5）。
-  // 確定した候補と、成績の良い候補（★と同じ比べ方）を優先し、日時順に並べる
-  const shown = slots.length >= SLOT_LINES_FROM ? pickShownSlots(slots, tl, best) : slots;
-  for (const s of shown) {
-    const mark = s.fixed_at !== null ? "✅" : best.has(s.id) ? "★" : "・";
-    lines.push(`${mark} ${slotLabel(s, L)}　${t(`${tl.get(s.id)?.ok ?? 0} 人`, String(tl.get(s.id)?.ok ?? 0))}`);
-  }
-  if (shown.length < slots.length) {
-    const rest = slots.length - shown.length;
-    lines.push(t(`ほか ${rest} 件（すべての候補は［集計を見る］か［回答する］から見られます）`, `${rest} more (see all date options with [View results] or [Answer])`));
+  lines.push(t(`回答: ${answered}/${participants.length} 名`, `Answered: ${answered}/${participants.length}`));
+  if (!showFixedOnly) {
+    lines.push("", t(`**候補**（${okLabel} の人数）`, `**Date options** (number of ${okLabel})`));
+    // 候補が多いとボタンまでスクロールしにくくなるので、5 件以上あるときは一部だけ出す（§5.5）。
+    // 確定した候補と、成績の良い候補（★と同じ比べ方）を優先し、日時順に並べる。
+    // ここは確定前なので、ふつうは確定した候補（✅）はない（確定した候補があれば状態は確定になる。✅ はその備え）
+    const shown = slots.length >= SLOT_LINES_FROM ? pickShownSlots(slots, tl, best) : slots;
+    for (const s of shown) {
+      const mark = s.fixed_at !== null ? "✅" : best.has(s.id) ? "★" : "・";
+      lines.push(`${mark} ${slotLabel(s, L)}　${t(`${tl.get(s.id)?.ok ?? 0} 人`, String(tl.get(s.id)?.ok ?? 0))}`);
+    }
+    if (shown.length < slots.length) {
+      const rest = slots.length - shown.length;
+      lines.push(t(`ほか ${rest} 件（すべての候補は［集計を見る］か［回答する］から見られます）`, `${rest} more (see all date options with [View results] or [Answer])`));
+    }
   }
   lines.push(
     "",
