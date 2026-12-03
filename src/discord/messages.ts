@@ -85,7 +85,9 @@ export function buildPollMessage(d: MessageData) {
   if (poll.description) lines.push(escapeMarkdown(poll.description), "");
   // 確定した候補は複数のことがある（§4.3）
   const fixedSlots = slots.filter((s) => s.fixed_at !== null);
-  if (status === "fixed" && fixedSlots.length) {
+  // 確定後は確定した日時だけを出す（ほかの候補と最有力候補の★は出さない。すべての候補は［集計を見る］から見られる）
+  const showFixedOnly = status === "fixed" && fixedSlots.length > 0;
+  if (showFixedOnly) {
     for (const fixed of fixedSlots) {
       const ok = tl.get(fixed.id)?.ok ?? 0;
       lines.push(t(`**確定: ${slotLabel(fixed, L)}**（参加できる人: ${ok} 人）`, `**Confirmed: ${slotLabel(fixed, L)}** (available: ${ok})`));
@@ -96,21 +98,20 @@ export function buildPollMessage(d: MessageData) {
   } else if (poll.deadline_at) {
     lines.push(t(`締切: <t:${poll.deadline_at}:f>（<t:${poll.deadline_at}:R>）`, `Deadline: <t:${poll.deadline_at}:f> (<t:${poll.deadline_at}:R>)`));
   }
-  lines.push(
-    t(`回答: ${answered}/${participants.length} 名`, `Answered: ${answered}/${participants.length}`),
-    "",
-    t(`**候補**（${okLabel} の人数）`, `**Date options** (number of ${okLabel})`),
-  );
-  // 候補が多いとボタンまでスクロールしにくくなるので、5 件以上あるときは一部だけ出す（§5.5）。
-  // 確定した候補と、成績の良い候補（★と同じ比べ方）を優先し、日時順に並べる
-  const shown = slots.length >= SLOT_LINES_FROM ? pickShownSlots(slots, tl, best) : slots;
-  for (const s of shown) {
-    const mark = s.fixed_at !== null ? "✅" : best.has(s.id) ? "★" : "・";
-    lines.push(`${mark} ${slotLabel(s, L)}　${t(`${tl.get(s.id)?.ok ?? 0} 人`, String(tl.get(s.id)?.ok ?? 0))}`);
-  }
-  if (shown.length < slots.length) {
-    const rest = slots.length - shown.length;
-    lines.push(t(`ほか ${rest} 件（すべての候補は［集計を見る］か［回答する］から見られます）`, `${rest} more (see all date options with [View results] or [Answer])`));
+  lines.push(t(`回答: ${answered}/${participants.length} 名`, `Answered: ${answered}/${participants.length}`));
+  if (!showFixedOnly) {
+    lines.push("", t(`**候補**（${okLabel} の人数）`, `**Date options** (number of ${okLabel})`));
+    // 候補が多いとボタンまでスクロールしにくくなるので、5 件以上あるときは一部だけ出す（§5.5）。
+    // 確定した候補と、成績の良い候補（★と同じ比べ方）を優先し、日時順に並べる
+    const shown = slots.length >= SLOT_LINES_FROM ? pickShownSlots(slots, tl, best) : slots;
+    for (const s of shown) {
+      const mark = s.fixed_at !== null ? "✅" : best.has(s.id) ? "★" : "・";
+      lines.push(`${mark} ${slotLabel(s, L)}　${t(`${tl.get(s.id)?.ok ?? 0} 人`, String(tl.get(s.id)?.ok ?? 0))}`);
+    }
+    if (shown.length < slots.length) {
+      const rest = slots.length - shown.length;
+      lines.push(t(`ほか ${rest} 件（すべての候補は［集計を見る］か［回答する］から見られます）`, `${rest} more (see all date options with [View results] or [Answer])`));
+    }
   }
   lines.push(
     "",
