@@ -10,7 +10,7 @@ import { createOrReuseDraft } from "../polls/create";
 import { buildLocationModal, buildSettingsMessage, canManageGuild, EVENT_LOCATION_MAX, getGuildSettings, saveDefaultEventChannel, saveDefaultEventLocation, saveGuildSettings, type DefaultMode } from "../guilds/settings";
 import { canAnswer, effectiveStatus } from "../shared/model";
 import { charLength, hasControlChars, sanitizeDisplayName, sanitizeLine } from "../shared/text";
-import { syncCommands } from "./commands";
+import { MANAGE_COMMAND, syncCommands } from "./commands";
 import { hasPermission, missingPostPermissions, PERM } from "./permissions";
 import { escapeMarkdown, messageLink, NO_MENTIONS, pollTitle } from "./messages";
 import { discord, memberDisplayName, type DiscordMember } from "./rest";
@@ -113,6 +113,12 @@ export async function handleInteraction(env: Env, ctx: Ctx, i: Interaction, orig
       );
     }
     background(env, ctx, i, () => handleCreate(env, i, origin, guildId, channelId, userId));
+    return deferred();
+  }
+
+  // `/schedule-manage`: 下書きを作らずに、作成した調整の一覧のリンクと、使い方・サーバー既定値の設定のボタンを出す（§4.4）
+  if (i.type === 2 && i.data?.name === MANAGE_COMMAND) {
+    background(env, ctx, i, () => handleManage(env, i, origin, guildId, userId, { fromCommand: true }));
     return deferred();
   }
 
@@ -226,10 +232,11 @@ function isAdmin(i: Interaction): boolean {
   return canManageGuild(i.member?.permissions);
 }
 
-function menuRow(i: Interaction) {
+/** 応答の下に並べるボタン。withManage が false なら［作成した調整を管理］を出さない（`/schedule-manage` の応答は、一覧のリンクをすでに出しているため） */
+function menuRow(i: Interaction, withManage = true) {
   const t = trOf(i);
   const buttons: unknown[] = [
-    { type: 2, style: 2, label: t("作成した調整を管理", "Manage my polls"), custom_id: "manage" },
+    ...(withManage ? [{ type: 2, style: 2, label: t("作成した調整を管理", "Manage my polls"), custom_id: "manage" }] : []),
     { type: 2, style: 2, label: t("使い方", "Help"), custom_id: "help" },
   ];
   // サーバー管理の権限がある人にだけ、既定値の設定を出す（§5.3.1）
@@ -399,18 +406,22 @@ async function handleList(env: Env, i: Interaction, guildId: string, channelId: 
   await editOriginal(env, i, [t("このチャンネルの調整です。回答は各募集メッセージの［回答する］から入力できます。", "Polls in this channel. Answer from [Answer] on each poll message."), ...lines].join("\n"));
 }
 
-/** ［作成した調整を管理］: このサーバーで自分が主催した調整の一覧ページ（S9。§6.11）のリンクを本人にだけ返す */
-async function handleManage(env: Env, i: Interaction, origin: string, guildId: string, userId: string): Promise<void> {
+/**
+ * ［作成した調整を管理］と `/schedule-manage`: このサーバーで自分が主催した調整の一覧ページ（S9。§6.11）のリンクを本人にだけ返す。
+ * fromCommand のときは、使い方・サーバー既定値の設定のボタンも並べる（`/schedule` を実行しなくても開けるように。§4.4）
+ */
+async function handleManage(env: Env, i: Interaction, origin: string, guildId: string, userId: string, opts: { fromCommand?: boolean } = {}): Promise<void> {
   const t = trOf(i);
+  const menu = opts.fromCommand ? menuRow(i, false) : [];
   const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM polls WHERE guild_id = ? AND organizer_id = ?")
     .bind(guildId, userId)
     .first<{ n: number }>();
   if (!row || row.n === 0) {
-    await editOriginal(env, i, t("このサーバーであなたが主催している調整はありません。`/schedule` で作成できます。", "You don't organize any polls in this server. Create one with `/schedule`."));
+    await editOriginal(env, i, t("このサーバーであなたが主催している調整はありません。`/schedule` で作成できます。", "You don't organize any polls in this server. Create one with `/schedule`."), menu);
     return;
   }
   if (!(await hitRateLimit(env.DB, `link:${userId}`, 20, 3600, nowSec()))) {
-    await editOriginal(env, i, t("リンクの発行回数の上限（1 時間に 20 回）に達しました。しばらくしてからお試しください。", "You've reached the limit of 20 links per hour. Please try again later."));
+    await editOriginal(env, i, t("リンクの発行回数の上限（1 時間に 20 回）に達しました。しばらくしてからお試しください。", "You've reached the limit of 20 links per hour. Please try again later."), menu);
     return;
   }
   const url = await issueListLink(env.DB, origin, guildId, userId);
@@ -421,7 +432,7 @@ async function handleManage(env: Env, i: Interaction, origin: string, guildId: s
       `このサーバーであなたが主催している調整（${row.n} 件）の一覧です。編集・集計・削除ができます。\nリンクは 10 分有効・1 回限りです。他の人に渡さないでください。`,
       `Here are the polls you organize in this server (${row.n}). You can edit them, view results and delete them.\nThe link is valid for 10 minutes and can be used once. Don't share it with anyone.`,
     ),
-    [{ type: 1, components: [linkButton(t("作成した調整の一覧を開く", "Open my polls"), url)] }],
+    [{ type: 1, components: [linkButton(t("作成した調整の一覧を開く", "Open my polls"), url)] }, ...menu],
   );
 }
 
@@ -437,7 +448,8 @@ export function helpText(origin: string, lang: Lang = "ja"): string {
       "・Answer links are personal, valid for 10 minutes and can be used once. Don't share them with anyone.",
       "・Answers are shared only among the participants of that poll and are not visible to anyone else.",
       "・Server admins can choose the channels where the commands work in Server Settings → Integrations → DIscheduler.",
-      "・Server admins can set defaults for choosing participants (channel, role or manual) and for the Discord event location with [Server defaults] in `/schedule`.",
+      "・To open the polls you created, help or server defaults without creating a new poll, run `/schedule-manage`.",
+      "・Server admins can set defaults for choosing participants (channel, role or manual) and for the Discord event location with [Server defaults] in `/schedule-manage`.",
       "",
       `About: ${origin}/en/`,
       `Manual: ${origin}/en/manual/`,
@@ -454,7 +466,8 @@ export function helpText(origin: string, lang: Lang = "ja"): string {
     "・入力リンクは本人専用で、10 分有効・1 回限りです。他の人に渡さないでください。",
     "・回答はその調整の参加者同士で共有され、参加者以外には見えません。",
     "・サーバー管理者は「サーバー設定 → 連携サービス → DIscheduler」で、コマンドを使えるチャンネルを指定できます。",
-    "・サーバー管理者は `/schedule` の［サーバー既定値の設定］で、参加者の決め方（チャンネル・ロール・手動）と、Discord イベントの場所の既定値を決められます。",
+    "・新しい調整を作らずに、作成した調整の一覧・使い方・サーバー既定値の設定を開くときは `/schedule-manage` を実行します。",
+    "・サーバー管理者は `/schedule-manage` の［サーバー既定値の設定］で、参加者の決め方（チャンネル・ロール・手動）と、Discord イベントの場所の既定値を決められます。",
     "",
     `案内: ${origin}/`,
     `マニュアル: ${origin}/manual/`,

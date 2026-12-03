@@ -1247,7 +1247,7 @@ describe("主催者の調整一覧（§6.11）", () => {
     expect(expired.status).toBe(401);
     const err = ((await expired.json()) as { error: { code: string; message: string } }).error;
     expect(err.code).toBe("list_session_expired");
-    expect(err.message).toContain("もう一度 /schedule を実行し、［作成した調整を管理］を押して、新しいリンクを受け取ってください");
+    expect(err.message).toContain("Discord で /schedule-manage を実行して、新しいリンクを受け取ってください");
   });
 
   it("一覧のリンクも 1 回だけ使える", async () => {
@@ -1273,7 +1273,7 @@ describe("使えなかったリンクの案内", () => {
     for (const t of [answer, view, edit]) await call(jsonReq("POST", "/api/session", { token: t }));
     expect((await msg(answer)).message).toContain("［回答する］を、もう一度押してください");
     expect((await msg(view)).message).toContain("［集計を見る］を、もう一度押してください");
-    expect((await msg(edit)).message).toContain("/schedule を実行し、［作成した調整を管理］");
+    expect((await msg(edit)).message).toContain("/schedule-manage を実行して");
     // 期限切れ
     const old = tokenFromUrl(await issueLink(db(), ORIGIN, s.pollId, ALICE, "participant", "answer"));
     await db().prepare("UPDATE link_tokens SET expires_at = 1").run();
