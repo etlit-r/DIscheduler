@@ -79,6 +79,9 @@ export async function editPage(pollId: string): Promise<void> {
   let choices: ChoiceDraft[] = d.choices.map((c) => ({ ...c }));
   let choicesChanged = false;
   const reassign = new Map<string, string>();
+  // 参加者の追加・外す操作は、ほかの項目と同じく［下書きを保存］［変更を保存］で保存する（保存するまではここに覚えておく）
+  const pendingAdd = new Map<string, string>(); // userId → 表示名
+  const pendingRemove = new Set<string>();
   let choiceEditorOpen = false;
   const today = epochToZoned(d.now, tz);
   // 候補に追加できるのは、今日から半年後の同じ日まで（その月にない日なら月末。§6.3）。この日より後はカレンダーで選べない
@@ -138,16 +141,29 @@ export async function editPage(pollId: string): Promise<void> {
     );
   }
 
+  /**
+   * 調整を読み直して描き直す。まだ保存していない候補日時・選択肢・参加者の変更は残す
+   * （参加者の決め方を変えたときなど、保存の前に読み直しても、入力した内容が消えないように）
+   */
   async function reloadAll(msg?: HTMLElement) {
     d = await loadPoll(pollId);
-    slots = d.slots.map((s) => ({ ...s }));
-    choices = d.choices.map((c) => ({ ...c }));
-    slotsChanged = false;
-    choicesChanged = false;
-    reassign.clear();
+    if (!slotsChanged) slots = d.slots.map((s) => ({ ...s }));
+    if (!choicesChanged) {
+      choices = d.choices.map((c) => ({ ...c }));
+      reassign.clear();
+    }
+    // 読み直した結果、すでに参加者になっている人・もういない人は、保存待ちから外す
+    const ids = new Set(d.participants.map((p) => p.userId));
+    for (const id of [...pendingAdd.keys()]) if (ids.has(id)) pendingAdd.delete(id);
+    for (const id of [...pendingRemove]) if (!ids.has(id)) pendingRemove.delete(id);
     message = msg ?? null;
     draw();
   }
+
+  /** 保存していない参加者の変更があるか */
+  const participantsChanged = () => pendingAdd.size > 0 || pendingRemove.size > 0;
+  /** 保存したあとの参加者の人数（保存待ちの追加・外すを含める） */
+  const participantCount = () => d.participants.length - pendingRemove.size + pendingAdd.size;
 
   async function save(): Promise<string[]> {
     // 公開後はタイトルを空にできない（募集メッセージの見出しになるため）
@@ -168,6 +184,17 @@ export async function editPage(pollId: string): Promise<void> {
       const r = await request<{ warnings?: string[] }>("PUT", `/api/polls/${pollId}/slots`, { slots });
       warnings.push(...(r.warnings ?? []));
       slotsChanged = false;
+    }
+    if (participantsChanged()) {
+      // 一度に追加できるのは 25 人までなので、分けて送る（外す人は最初にまとめて送る）
+      const add = [...pendingAdd.keys()];
+      let remove = [...pendingRemove];
+      do {
+        await request("PUT", `/api/polls/${pollId}/participants`, { add: add.splice(0, 25), remove });
+        remove = [];
+      } while (add.length);
+      pendingAdd.clear();
+      pendingRemove.clear();
     }
     if (choicesChanged) {
       await request("PUT", `/api/polls/${pollId}/choices`, {
@@ -206,7 +233,7 @@ export async function editPage(pollId: string): Promise<void> {
   };
 
   /** 手動の調整で、参加者が多く 1 人ずつメンションできないか（§5.5） */
-  const tooManyToMention = () => d.poll.targetType === "manual" && d.participants.length > LIMITS.manualMentionMax;
+  const tooManyToMention = () => d.poll.targetType === "manual" && participantCount() > LIMITS.manualMentionMax;
 
   /**
    * 手動の調整で参加者が多く 1 人ずつメンションできないときに、そのことを知らせ、代わりに @everyone をメンションするかを選ばせる（§5.5）。
@@ -703,20 +730,46 @@ export async function editPage(pollId: string): Promise<void> {
   function participantSection(): HTMLElement {
     const list = h("ul", { class: "member-list" });
     for (const p of d.participants) {
+      const removing = pendingRemove.has(p.userId);
       list.appendChild(
         h(
           "li",
-          {},
-          p.displayName,
+          { class: removing ? "is-pending-remove" : "" },
+          removing ? h("s", {}, p.displayName) : p.displayName,
+          removing ? h("span", { class: "muted small" }, tr("（保存すると外れます）", " (removed when you save)")) : null,
+          removing
+            ? h("button", {
+                type: "button",
+                class: "btn btn-secondary btn-small",
+                aria: { label: tr(`${p.displayName} を外すのをやめる`, `Keep ${p.displayName}`) },
+                onClick: () => { pendingRemove.delete(p.userId); draw(); },
+              }, tr("戻す", "Undo"))
+            : h("button", {
+                type: "button",
+                class: "btn btn-secondary btn-small",
+                aria: { label: tr(`${p.displayName} を参加者から外す`, `Remove ${p.displayName} from participants`) },
+                onClick: () => {
+                  const hasAnswers = d.answers.some((a) => a.userId === p.userId);
+                  if (hasAnswers && !confirm(tr(`${p.displayName} を参加者から外します。保存すると、この人の回答も消えます。よろしいですか？`, `Remove ${p.displayName} from the participants? Their answers will be deleted when you save.`))) return;
+                  pendingRemove.add(p.userId);
+                  draw();
+                },
+              }, "×"),
+        ),
+      );
+    }
+    for (const [userId, name] of pendingAdd) {
+      list.appendChild(
+        h(
+          "li",
+          { class: "is-pending-add" },
+          name,
+          h("span", { class: "muted small" }, tr("（未保存）", " (not saved)")),
           h("button", {
             type: "button",
             class: "btn btn-secondary btn-small",
-            aria: { label: tr(`${p.displayName} を参加者から外す`, `Remove ${p.displayName} from participants`) },
-            onClick: () => run(async () => {
-              if (!confirm(tr(`${p.displayName} を参加者から外します。この人の回答も消えます。よろしいですか？`, `Remove ${p.displayName} from the participants? Their answers will also be deleted.`))) return;
-              await request("PUT", `/api/polls/${pollId}/participants`, { add: [], remove: [p.userId] });
-              await reloadAll(notice("ok", tr("参加者から外しました。", "Removed from participants.")));
-            }),
+            aria: { label: tr(`${name} の追加をやめる`, `Don't add ${name}`) },
+            onClick: () => { pendingAdd.delete(userId); draw(); },
           }, "×"),
         ),
       );
@@ -724,7 +777,7 @@ export async function editPage(pollId: string): Promise<void> {
     const q = h("input", { type: "search", id: "member-q", maxLength: 32, placeholder: tr("名前で検索", "Search by name"), autocomplete: "off" });
     const results = h("ul", { class: "member-list" });
     for (const r of searchResults) {
-      const already = d.participants.some((p) => p.userId === r.userId);
+      const already = (d.participants.some((p) => p.userId === r.userId) && !pendingRemove.has(r.userId)) || pendingAdd.has(r.userId);
       results.appendChild(
         h(
           "li",
@@ -735,10 +788,14 @@ export async function editPage(pollId: string): Promise<void> {
             : h("button", {
                 type: "button",
                 class: "btn btn-secondary btn-small",
-                onClick: () => run(async () => {
-                  await request("PUT", `/api/polls/${pollId}/participants`, { add: [r.userId], remove: [] });
-                  await reloadAll(notice("ok", tr(`${r.displayName} を追加しました。`, `Added ${r.displayName}.`)));
-                }),
+                onClick: () => {
+                  // 外す予定だった人なら、外すのをやめるだけにする
+                  if (pendingRemove.has(r.userId)) pendingRemove.delete(r.userId);
+                  else if (participantCount() >= LIMITS.participantsMax) {
+                    message = notice("warn", tr(`参加者は ${LIMITS.participantsMax} 人までです。`, `You can have up to ${LIMITS.participantsMax} participants.`));
+                  } else pendingAdd.set(r.userId, r.displayName);
+                  draw();
+                },
               }, tr("追加", "Add")),
         ),
       );
@@ -751,12 +808,14 @@ export async function editPage(pollId: string): Promise<void> {
     else if (d.poll.targetId) roleSel.appendChild(h("option", { value: d.poll.targetId, selected: true }, tr("（指定したロール）", "(selected role)")));
     const applyMode = () => run(async () => {
       // 参加者は設定し直され、手で追加・削除した内容は消えるので、先に確かめる
-      if (!confirm(tr("参加者の決め方を変えると、参加者が設定し直され、手で追加・削除した内容は元に戻ります。よろしいですか？", "Changing how participants are chosen resets the participants, and any you added or removed by hand will be undone. Continue?"))) {
+      if (!confirm(tr("参加者の決め方は、選んだ時点で反映されます。参加者が設定し直され、手で追加・削除した内容（保存前のものも）は元に戻ります。よろしいですか？", "How participants are chosen is applied as soon as you choose it. The participants are reset, and any you added or removed by hand (including unsaved changes) will be undone. Continue?"))) {
         draw();
         return;
       }
       const members = modeManual.checked ? "manual" : "auto";
       const r = await request<{ notice: string | null }>("PATCH", `/api/polls/${pollId}`, { members, roleId: members === "manual" ? null : roleSel.value || null });
+      pendingAdd.clear();
+      pendingRemove.clear();
       await reloadAll(r.notice ? notice("warn", r.notice) : notice("ok", tr("参加者を設定し直しました。", "Participants were reset.")));
     });
     modeAuto.addEventListener("change", applyMode);
@@ -772,7 +831,14 @@ export async function editPage(pollId: string): Promise<void> {
     return h(
       "section",
       { class: "card" },
-      h("h2", { class: "card-title" }, tr(`参加者（${d.participants.length} 名）`, `Participants (${d.participants.length})`)),
+      h("h2", { class: "card-title" }, tr(`参加者（${participantCount()} 名）`, `Participants (${participantCount()})`)),
+      h(
+        "p",
+        { class: "muted small" },
+        isDraft
+          ? tr("参加者の追加・外す操作は、［下書きを保存］か［公開してチャンネルに投稿］を押すと保存されます。決め方とロールは、選んだ時点で反映されます。", "Participants you add or remove are saved when you press [Save draft] or [Publish and post to the channel]. How participants are chosen and the role are applied as soon as you choose them.")
+          : tr("参加者の追加・外す操作は、［変更を保存］を押すと保存されます。", "Participants you add or remove are saved when you press [Save changes]."),
+      ),
       h(
         "fieldset",
         {},
@@ -782,7 +848,7 @@ export async function editPage(pollId: string): Promise<void> {
         h("div", { class: "field-inline" }, h("label", { for: "role" }, tr("ロール", "Role")), roleSel),
         roleHint(),
       ),
-      d.participants.length ? list : h("p", { class: "muted" }, tr("参加者がいません。", "No participants.")),
+      d.participants.length || pendingAdd.size ? list : h("p", { class: "muted" }, tr("参加者がいません。", "No participants.")),
       mentionEveryoneField(),
       h(
         "form",
@@ -974,6 +1040,7 @@ export async function editPage(pollId: string): Promise<void> {
               // 一覧のセッションがあれば一覧に戻り、そこで削除できたことを知らせる（§6.11）
               if (r.listUrl && /^\/g\/\d{17,20}\/polls$/.test(r.listUrl)) {
                 passDeletedWarnings(warnings);
+                leaving = true;
                 location.assign(`${r.listUrl}?deleted=1`);
                 return;
               }
@@ -993,6 +1060,12 @@ export async function editPage(pollId: string): Promise<void> {
       ),
     );
   }
+
+  // 保存していない候補日時・選択肢・参加者の変更があるまま画面を離れようとしたら、ブラウザの確認を出す（削除したあとの移動では出さない）
+  let leaving = false;
+  window.addEventListener("beforeunload", (e) => {
+    if (!leaving && (slotsChanged || choicesChanged || participantsChanged())) e.preventDefault();
+  });
 
   draw();
 }
