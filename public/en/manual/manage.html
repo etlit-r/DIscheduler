@@ -65,7 +65,7 @@
         <h1>Manage and delete polls</h1>
         <h2 id="find">Open the list of your polls</h2>
         <ol>
-          <li>Run <code>/schedule</code> in any channel of the server (an empty draft in the same channel is reused, so no extra drafts are created).</li>
+          <li>Run <code>/schedule</code> in any channel of the server.</li>
           <li>Press [Manage my polls] in the reply. A link to the list page arrives in a message only you can see (usable once within 10 minutes).</li>
           <li>Press [Open my polls] to open the list page in your browser.</li>
         </ol>
@@ -93,7 +93,7 @@
           <table class="data">
             <thead><tr><th scope="col">Data</th><th scope="col">Deleted</th></tr></thead>
             <tbody>
-              <tr><th scope="row">Drafts with nothing entered</th><td>3 days after creation</td></tr>
+              <tr><th scope="row">Unpublished drafts</th><td>3 days after you ran <code>/schedule</code></td></tr>
               <tr><th scope="row">Published polls</th><td>3 months after the deadline if no date is confirmed. Confirmed polls: 10 days after the confirmed date (with several confirmed dates, after the latest one)</td></tr>
               <tr><th scope="row">Server data</th><td>When the bot is removed from the server (<a href="/en/manual/install#remove">how to remove it</a>)</td></tr>
             </tbody>

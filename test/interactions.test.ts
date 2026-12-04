@@ -511,6 +511,42 @@ describe("［作成した調整を管理］（§6.11）", () => {
   });
 });
 
+describe("/schedule の応答（§4.4）", () => {
+  // ほかのテストの調整が残っていても数に入らないよう、このテストだけの利用者にする
+  const ME = "100000000000000777";
+  const schedule = async () =>
+    signed({ type: 2, id: "9", application_id: "100000000000000001", token: "tok", guild_id: GUILD, channel_id: CHANNEL, member: member(ME), data: { name: "schedule" } });
+  const reply = (calls: { method: string; path: string; body: unknown }[]) =>
+    calls.filter((c) => c.method === "PATCH" && c.path.includes("/messages/@original")).at(-1)!.body as { content: string };
+
+  it("下書きを作ったことは伝えず、2 回目も同じ下書きを使い回す", async () => {
+    const calls = mockDiscord((c) => (c.path === `/channels/${CHANNEL}` ? { id: CHANNEL, type: 0, permission_overwrites: [] } : c.path.startsWith(`/guilds/${GUILD}/members?`) ? [member(ME)] : {}));
+    await call(await schedule(), e());
+    expect(reply(calls).content).not.toContain("下書き");
+    expect(reply(calls).content).toContain("［調整を作成する］");
+    await call(await schedule(), e());
+    expect(reply(calls).content).not.toContain("下書き");
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM polls WHERE organizer_id = ? AND status = 'draft'").bind(ME).first<{ n: number }>();
+    expect(n!.n).toBe(1);
+    // 使い回したときは、削除の予定をその実行から 3 日後に延ばす
+    await env.DB.prepare("UPDATE polls SET purge_after = 1 WHERE organizer_id = ?").bind(ME).run();
+    await call(await schedule(), e());
+    const row = await env.DB.prepare("SELECT purge_after FROM polls WHERE organizer_id = ?").bind(ME).first<{ purge_after: number }>();
+    expect(row!.purge_after).toBeGreaterThan(Math.floor(Date.now() / 1000) + 2 * 86400);
+  });
+
+  it("/schedule を実行しただけなら、［作成した調整を管理］は「主催している調整はありません」と答える", async () => {
+    const calls = mockDiscord((c) => (c.path === `/channels/${CHANNEL}` ? { id: CHANNEL, type: 0, permission_overwrites: [] } : c.path.startsWith(`/guilds/${GUILD}/members?`) ? [member(ME)] : {}));
+    await call(await schedule(), e());
+    await call(
+      await signed({ type: 3, id: "9", application_id: "1", token: "tok", guild_id: GUILD, channel_id: CHANNEL, member: member(ME), data: { custom_id: "manage" } }),
+      e(),
+    );
+    const edit = calls.filter((c) => c.method === "PATCH" && c.path.includes("/webhooks/")).at(-1)!;
+    expect((edit.body as { content: string }).content).toContain("主催している調整はありません");
+  });
+});
+
 describe("ロールの指定をすすめる案内", () => {
   it("/schedule で role を指定したときは出さない", async () => {
     const calls = mockDiscord((c) => {

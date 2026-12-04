@@ -41,7 +41,7 @@ import { buildAnnounceMessage, buildDeletedMessage, buildRenotifyMessage, buildF
 import { discord, DiscordError, type DiscordChannel, type DiscordRole } from "../discord/rest";
 import { logError } from "../core/log";
 import { AppError, DAY, floorToMinute, nowSec, randomId, timingSafeEqual } from "../core/lib";
-import { DEFAULT_DEADLINE_DAYS, FIXED_RETENTION, resetParticipants, RETENTION } from "../polls/create";
+import { DEFAULT_DEADLINE_DAYS, FIXED_RETENTION, resetParticipants, NOT_EMPTY_DRAFT, RETENTION } from "../polls/create";
 import { canAnswer, effectiveStatus, LIMITS, reminderAt, UNANSWERED } from "../shared/model";
 import { isValidTimeZone, nextCronAt } from "../shared/time";
 import { isValidDonationUrl } from "../shared/text";
@@ -1162,7 +1162,8 @@ guilds.get("/:guildId/polls", async (c: LC) => {
       "(SELECT COUNT(*) FROM participants pa WHERE pa.poll_id = p.id) AS participants, " +
       "(SELECT COUNT(*) FROM participants pa WHERE pa.poll_id = p.id AND pa.answered_at IS NOT NULL) AS answered " +
       "FROM polls p " +
-      "WHERE p.guild_id = ? AND p.organizer_id = ? ORDER BY p.updated_at DESC LIMIT 200",
+      // 何も入力していない下書き（`/schedule` を実行しただけのもの）は出さない（§6.11）
+      `WHERE p.guild_id = ? AND p.organizer_id = ? AND ${NOT_EMPTY_DRAFT} ORDER BY p.updated_at DESC LIMIT 200`,
   )
     .bind(list.guild_id, list.user_id)
     .all<{

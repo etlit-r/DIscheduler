@@ -65,7 +65,7 @@
         <h1>調整を管理・削除する</h1>
         <h2 id="find">作成した調整の一覧を開く</h2>
         <ol>
-          <li>そのサーバーのどのチャンネルでもよいので、<code>/schedule</code> を実行します（同じチャンネルの空の下書きは使い回されるので、増えません）。</li>
+          <li>そのサーバーのどのチャンネルでもよいので、<code>/schedule</code> を実行します。</li>
           <li>応答の［作成した調整を管理］を押すと、あなたにだけ見えるメッセージで、一覧ページのリンクが届きます（10 分間・1 回だけ使えます）。</li>
           <li>［作成した調整の一覧を開く］を押すと、ブラウザで一覧ページが開きます。</li>
         </ol>
@@ -93,7 +93,7 @@
           <table class="data">
             <thead><tr><th scope="col">データ</th><th scope="col">削除のタイミング</th></tr></thead>
             <tbody>
-              <tr><th scope="row">何も入力していない下書き</th><td>作成から 3 日後</td></tr>
+              <tr><th scope="row">公開していない下書き</th><td><code>/schedule</code> を実行してから 3 日後</td></tr>
               <tr><th scope="row">公開した調整</th><td>確定していない調整は締切から 3 ヶ月後。確定した調整は、確定した日時から 10 日後（複数の日時を確定したときは、いちばん遅い日時から）</td></tr>
               <tr><th scope="row">サーバーのデータ</th><td>Bot がサーバーから外されたとき（<a href="/manual/install#remove">外し方</a>）</td></tr>
             </tbody>

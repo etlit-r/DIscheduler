@@ -1185,6 +1185,20 @@ describe("主催者の調整一覧（§6.11）", () => {
     expect(m).toMatchObject({ status: "open", answered: 1, participants: 3 });
   });
 
+  it("何も入力していない下書き（/schedule を実行しただけのもの）は出さない", async () => {
+    const titled = await seedPoll({ status: "draft", messageId: null });
+    const withSlots = await seedPoll({ status: "draft", messageId: null });
+    await db().prepare("UPDATE polls SET title = NULL WHERE id = ?").bind(withSlots.pollId).run();
+    const empty = await seedPoll({ status: "draft", messageId: null });
+    await db().prepare("UPDATE polls SET title = NULL WHERE id = ?").bind(empty.pollId).run();
+    await db().prepare("DELETE FROM slots WHERE poll_id = ?").bind(empty.pollId).run();
+
+    const ids = (await listLogin("200000000000000001", ORGANIZER)).polls.map((p) => p.id);
+    expect(ids).toContain(titled.pollId);
+    expect(ids).toContain(withSlots.pollId);
+    expect(ids).not.toContain(empty.pollId);
+  });
+
   it("一覧から開くと、主催者本人のときだけ、その調整のセッションを発行する", async () => {
     const mine = await seedPoll();
     const draft = await seedPoll({ status: "draft", messageId: null });

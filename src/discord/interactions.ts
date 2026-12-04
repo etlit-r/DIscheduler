@@ -6,7 +6,7 @@ import { issueLink, issueListLink } from "../auth";
 import { getParticipant, getPoll, hitRateLimit } from "../db";
 import { AppError, isQuotaError, nowSec, QUOTA_MSG } from "../core/lib";
 import { langFromTag, pick, translator, type Lang } from "../shared/i18n";
-import { createOrReuseDraft } from "../polls/create";
+import { createOrReuseDraft, NOT_EMPTY_DRAFT } from "../polls/create";
 import { buildLocationModal, buildSettingsMessage, canManageGuild, EVENT_LOCATION_MAX, getGuildSettings, saveDefaultEventChannel, saveDefaultEventLocation, saveGuildSettings, type DefaultMode } from "../guilds/settings";
 import { canAnswer, effectiveStatus } from "../shared/model";
 import { charLength, hasControlChars, sanitizeDisplayName, sanitizeLine } from "../shared/text";
@@ -197,8 +197,8 @@ async function handleCreate(env: Env, i: Interaction, origin: string, guildId: s
     return;
   }
   const url = await issueLink(env.DB, origin, result.pollId, userId, "organizer", "edit");
+  // 下書きを作った（使い回した）ことは伝えない。利用者にとっては、作成画面を開くリンクが届くだけにする（§4.4）
   const lines = [
-    result.reused ? t("作成途中の日程調整の下書きがあります。", "You have a draft poll in progress.") : t("新しい日程調整の下書きを作りました。", "Created a new draft poll."),
     t(
       "［調整を作成する］から、タイトルや候補日時を入力して公開してください（リンクは 10 分有効・1 回限り。他の人に渡さないでください）。",
       "Press [Create the poll] to enter a title and date options, then publish it (the link is valid for 10 minutes and can be used once. Don't share it with anyone).",
@@ -402,7 +402,8 @@ async function handleList(env: Env, i: Interaction, guildId: string, channelId: 
 /** ［作成した調整を管理］: このサーバーで自分が主催した調整の一覧ページ（S9。§6.11）のリンクを本人にだけ返す */
 async function handleManage(env: Env, i: Interaction, origin: string, guildId: string, userId: string): Promise<void> {
   const t = trOf(i);
-  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM polls WHERE guild_id = ? AND organizer_id = ?")
+  // 何も入力していない下書き（`/schedule` を実行しただけのもの）は数えない（§6.11）
+  const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM polls p WHERE p.guild_id = ? AND p.organizer_id = ? AND ${NOT_EMPTY_DRAFT}`)
     .bind(guildId, userId)
     .first<{ n: number }>();
   if (!row || row.n === 0) {

@@ -44,6 +44,12 @@ function switchLangStatements(db: D1Database, pollId: string, lang: Lang): D1Pre
   ];
 }
 
+/**
+ * 何も入力していない（タイトルも候補もない）下書きを除く条件。polls を p という名前で読むクエリで使う。
+ * `/schedule` を実行しただけの下書きは、作成した調整の一覧と件数に出さない（下書きを作ったことは利用者に伝えないため。§4.4、§6.11）
+ */
+export const NOT_EMPTY_DRAFT = "NOT (p.status = 'draft' AND p.title IS NULL AND NOT EXISTS (SELECT 1 FROM slots es WHERE es.poll_id = p.id))";
+
 /** 未入力（タイトルも候補もない）の下書き。あれば使い回す（§4.4） */
 async function findEmptyDraft(db: D1Database, organizerId: string, channelId: string): Promise<PollRow | null> {
   return db
@@ -64,6 +70,8 @@ export async function createOrReuseDraft(env: Env, opts: CreateOptions): Promise
   const existing = await findEmptyDraft(db, o.organizerId, o.channelId);
   if (existing && !hasOptions) {
     if (existing.lang !== o.lang) await db.batch(switchLangStatements(db, existing.id, o.lang));
+    // 使い回したときも、削除の予定を「この実行から 3 日後」にする（前の実行の日数のまま、入力の途中で消えないように）
+    await db.prepare("UPDATE polls SET purge_after = ? WHERE id = ?").bind(now + DRAFT_TTL, existing.id).run();
     return { ok: true, pollId: existing.id, reused: true, notice: null, targetType: existing.target_type };
   }
 
