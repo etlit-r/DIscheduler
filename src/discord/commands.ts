@@ -42,22 +42,7 @@ function commandDef(name: string) {
   };
 }
 
-/**
- * 作成した調整の一覧・使い方・サーバー既定値の設定を開くコマンド（§4.4）。
- * `/schedule` は実行すると下書きを作るので、管理だけしたいときに下書きを作らずに済むよう、別のコマンドにする
- */
-export const MANAGE_COMMAND = "schedule-manage";
-
-const manageDef = {
-  name: MANAGE_COMMAND,
-  type: 1,
-  description: "Open your polls, help and server defaults (doesn't create a poll)",
-  description_localizations: { ja: "作成した調整の一覧・使い方・サーバー既定値の設定を開きます（調整は作りません）" },
-  contexts: [0],
-  integration_types: [0],
-};
-
-export const COMMANDS = [commandDef("schedule"), commandDef("di"), manageDef];
+export const COMMANDS = [commandDef("schedule"), commandDef("di")];
 
 /** この isolate で確認済みの版（同じ isolate では D1 を読み直さない） */
 let confirmedVersion: string | null = null;

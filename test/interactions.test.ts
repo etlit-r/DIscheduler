@@ -511,39 +511,6 @@ describe("［作成した調整を管理］（§6.11）", () => {
   });
 });
 
-describe("/schedule-manage（§4.4）", () => {
-  const manage = async (userId: string, permissions = "1024") =>
-    signed({ type: 2, id: "9", application_id: "1", token: "tok", guild_id: GUILD, channel_id: CHANNEL, member: member(userId, permissions), data: { name: "schedule-manage" } });
-  const draftCount = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM polls WHERE status = 'draft'").first<{ n: number }>())!.n;
-
-  it("下書きを作らずに、一覧のリンクと［使い方］を返す", async () => {
-    const calls = mockDiscord(() => ({}));
-    await seedPoll();
-    const before = await draftCount();
-    const res = await call(await manage(ORGANIZER), e());
-    expect((await res.json()).type).toBe(5);
-    const edit = calls.find((c) => c.method === "PATCH" && c.path.includes("/webhooks/"));
-    const body = edit!.body as { components: { components: { url?: string; label: string; custom_id?: string }[] }[] };
-    expect(body.components[0]!.components[0]!.url!.startsWith(`${ORIGIN}/l#t=`)).toBe(true);
-    const ids = body.components[1]!.components.map((c) => c.custom_id);
-    expect(ids).toContain("help");
-    expect(ids).not.toContain("manage");
-    expect(ids).not.toContain("settings");
-    expect(await draftCount()).toBe(before);
-  });
-
-  it("主催している調整がなくても、サーバー管理者には［サーバー既定値の設定］を出す", async () => {
-    const calls = mockDiscord(() => ({}));
-    const before = await draftCount();
-    await call(await manage(OUTSIDER, "32"), e());
-    const edit = calls.find((c) => c.method === "PATCH" && c.path.includes("/webhooks/"));
-    const body = edit!.body as { content: string; components: { components: { custom_id?: string }[] }[] };
-    expect(body.content).toContain("主催している調整はありません");
-    expect(body.components[0]!.components.map((c) => c.custom_id)).toEqual(["help", "settings"]);
-    expect(await draftCount()).toBe(before);
-  });
-});
-
 describe("ロールの指定をすすめる案内", () => {
   it("/schedule で role を指定したときは出さない", async () => {
     const calls = mockDiscord((c) => {

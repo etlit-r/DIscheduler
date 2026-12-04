@@ -321,9 +321,9 @@ export function reopenHint(kind: PageKind): string {
       return tr("チャンネルの募集メッセージの［集計を見る］を、もう一度押してください。", "Press [View results] on the poll message in the channel again.");
     case "edit":
     case "done":
-      return tr("Discord で /schedule-manage を実行して、新しいリンクを受け取ってください。", "Run /schedule-manage in Discord to get a new link.");
+      return tr("Discord でもう一度 /schedule を実行し、［作成した調整を管理］を押して、新しいリンクを受け取ってください。", "Run /schedule in Discord again and press [Manage my polls] to get a new link.");
     default:
-      return tr("参加者はチャンネルの募集メッセージの［回答する］または［集計を見る］をもう一度押してください。主催者は Discord で /schedule-manage を実行してください。", "Participants: press [Answer] or [View results] on the poll message again. Organizers: run /schedule-manage in Discord.");
+      return tr("参加者はチャンネルの募集メッセージの［回答する］または［集計を見る］を、主催者は Discord で /schedule を実行して［作成した調整を管理］を、もう一度押してください。", "Participants: press [Answer] or [View results] on the poll message again. Organizers: run /schedule in Discord and press [Manage my polls] again.");
   }
 }
 

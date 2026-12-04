@@ -24,8 +24,8 @@ export function deletedPage(opts: { warnings?: string[]; donationUrl?: string | 
         "p",
         {},
         tr(
-          "作成した調整の一覧は、Discord で /schedule-manage を実行すると開けます。",
-          "To see the polls you created, run /schedule-manage in Discord.",
+          "作成した調整の一覧は、Discord で /schedule を実行し、［作成した調整を管理］を押すと開けます。",
+          "To see the polls you created, run /schedule in Discord and press [Manage my polls].",
         ),
       ),
       h("p", {}, h("a", { href: staticHref("/manual/", "/en/manual/") }, tr("DIscheduler のマニュアルへ", "Go to the DIscheduler manual"))),
