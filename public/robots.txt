@@ -1,9 +1,11 @@
 User-agent: *
 Allow: /$
 Allow: /security
+Allow: /privacy
 Allow: /manual/
 Allow: /en/$
 Allow: /en/security
+Allow: /en/privacy
 Allow: /en/manual/
 Allow: /ads.txt
 Allow: /favicon.svg
