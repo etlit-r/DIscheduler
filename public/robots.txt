@@ -2,10 +2,12 @@ User-agent: *
 Allow: /$
 Allow: /security
 Allow: /privacy
+Allow: /terms
 Allow: /manual/
 Allow: /en/$
 Allow: /en/security
 Allow: /en/privacy
+Allow: /en/terms
 Allow: /en/manual/
 Allow: /ads.txt
 Allow: /favicon.svg
