@@ -436,15 +436,17 @@ Discord には「チャンネルのメンバー一覧」API がないため、�
 | S4 | 集計・確定 | `/p/{pollId}` | 参加者・主催者（全員が全員の回答を閲覧可。確定操作は主催者のみ） |
 | S5 | エラー（期限切れ・無料枠超過など） | —（各画面の中で表示） | 全員 |
 | S6 | セキュリティ方針 | `/security`（英語版 `/en/security`） | 公開 |
+| S6a | プライバシーポリシー（Discord の Bot の認証に必要。Developer Portal の Privacy Policy URL に設定する） | `/privacy`（英語版 `/en/privacy`） | 公開 |
 | S7 | 公開完了 | `/p/{pollId}/done` | 主催者 |
 | S7a | 削除完了（S2 で削除し、一覧のセッションがないとき。§6.11） | `/p/{pollId}/deleted`（API は呼ばない） | 主催者 |
 | S9 | 作成した調整の一覧（このサーバーで自分が主催した調整。§6.11） | `/g/{guildId}/polls` | 主催者 |
 | S8 | マニュアル（項目ごとに 1 ページ） | `/manual/`、`/manual/{項目}`（英語版 `/en/manual/`、`/en/manual/{項目}`） | 公開 |
 
-- S0・S3a・S6・S8 は静的ページ（`public/index.html`、`public/answered.html`、`public/security.html`、`public/manual/*.html`）として Worker の静的ファイル（Workers Static Assets）で配信する（英語版は `public/en/` の下に同じ構成で置く。§6.12）。JavaScript は言語の切り替え（`public/assets/lang.js`）など、同じオリジンの小さなスクリプトだけを使い、アプリと同じ CSP を `public/_headers` で付与する。
+- S0・S3a・S6・S6a・S8 は静的ページ（`public/index.html`、`public/answered.html`、`public/security.html`、`public/privacy.html`、`public/manual/*.html`）として Worker の静的ファイル（Workers Static Assets）で配信する（英語版は `public/en/` の下に同じ構成で置く。§6.12）。JavaScript は言語の切り替え（`public/assets/lang.js`）など、同じオリジンの小さなスクリプトだけを使い、アプリと同じ CSP を `public/_headers` で付与する。
 - **検索結果での表示（S0）**: LP の `<title>` と `og:title` を「DIscheduler（Discord の日程調整 Bot）」、`og:site_name` と構造化データ（`WebSite` の `name`）を「DIscheduler」にする。正規 URL（`<link rel="canonical">`・`og:url`）と構造化データの `url` は、正式な公開アドレス（`PUBLIC_ORIGIN`）を `scripts/prepare-public.sh` がデプロイ時に埋め込む（Pages のデプロイごとの別名のアドレスが、検索結果に別のページとして出ないようにするため）。構造化データは実行されないデータなので、CSP（`script-src 'self'`）の対象にならない。Google は検索結果のタイトルを書き換えることがあるため、表示は保証されない。
 - S8 のマニュアルは、項目（はじめに、サーバーに追加する、使えるチャンネルを決める、調整を作る、候補日時を入れる、回答の選択肢を変える、参加者を決める、公開する、回答する、集計を見て確定する、募集メッセージの更新、調整を管理・削除する、困ったときは）ごとに 1 ページとし、全ページに同じ目次（広い画面では左のサイドバー、狭い画面では本文の下。本文の上に「目次へ」のリンク）と、前後のページへのリンクを置く。ヘッダー・フッター・LP の「使い方」の下と、Discord の［使い方］からリンクする。項目を足すときは、全ページの目次と前後のリンクを直す。
 - **利用者向けのセキュリティ方針は S6（`public/security.html`）を基準とする。** リポジトリの `SECURITY.md` は S6 へのリンクと脆弱性の報告窓口だけを載せる。
+- **プライバシーポリシー（S6a）** は、S6 の「保存するデータと期間」と同じ事実を、取得・利用目的・保存期間・外部サービス・ブラウザに保存する情報・削除の方法とお問い合わせの順にまとめる。保存するデータや外部サービス（広告を含む）を変えたときは、S6 と S6a の両方を直し、それぞれの改訂履歴に書く。全ページのフッターからリンクする。
 - LP の「サーバーに追加する」リンクの `client_id` は `__DISCORD_APPLICATION_ID__` と書いておき、デプロイ時に `scripts/prepare-public.sh` が環境変数 `DISCORD_APPLICATION_ID` の値に置き換える（§14.2）。
 
 ### 6.3 S2: 調整の作成・編集（主催者）
@@ -799,7 +801,7 @@ S2 の [変更] を押すと、ひな形から選ぶか、自分で編集でき�
 - **静的ページ（LP・マニュアル・セキュリティ方針・回答の完了画面）の英語版**: `public/en/` の下に同じ構成で置く（`/en/`、`/en/security`、`/en/manual/…`、`/en/answered`）。日本語版を直したら、英語版も同じように直す。
   - どのページも、ヘッダーの右上にもう一方の言語のページへの切り替えのリンク（`a[data-lang]`）を置く。
   - `public/assets/lang.js`: 切り替えで選んだ言語を `localStorage`（`dis.lang`。Web 画面と共通）にだけ保存する。保存した言語がページの言語と違えば、そのページのもう一方の言語版へ移る。まだ選んでいなければ、ブラウザの言語（日本語なら日本語、それ以外は英語）で同じように移る。`#` の後ろは、回答の完了画面の `#p=`（調整の ID）だけを保ち、ページ内の見出しへの `#`（トップページの `#features` など）は引き継がない（切り替え先は先頭から開く。前に押した見出しのリンクの `#` が残っていると、思わぬ位置へ移るため）。URL に `?lang=ja|en` があれば、それを保存して優先する（Web 画面と同じ。保存できたらアドレス欄から `?lang=` を外す）。切り替えのリンクには `?lang=` を付ける（新しいタブで開くときはクリックの処理を通らず保存できないため。クローラーには付けない）。`localStorage` に保存できないブラウザでは、移った先ではその言語のまま表示する（移った先の同じサイトの中のリンクにも `?lang=` を付け、戻ったときのために元のページのアドレスにも `?lang=` を付ける）。検索エンジンのクローラーと自動操作のブラウザ（`navigator.webdriver`）は移さない（日本語版と英語版のどちらも、それぞれのアドレスで読まれるように）。
-  - `<link rel="alternate" hreflang="ja|en|x-default">` で日本語版と英語版の対応を示す（`PUBLIC_ORIGIN` があるときだけ。英語版の LP の canonical は `/en/`）。`robots.txt` で `/en/`・`/en/security`・`/en/manual/` を許可し、`/en/answered` は `noindex`。
+  - `<link rel="alternate" hreflang="ja|en|x-default">` で日本語版と英語版の対応を示す（`PUBLIC_ORIGIN` があるときだけ。英語版の LP の canonical は `/en/`）。`robots.txt` で `/en/`・`/en/security`・`/en/privacy`・`/en/manual/` を許可し、`/en/answered` は `noindex`。
   - Ko-fi の説明は、英語版では `__DONATION_NOTE_EN__` に英語の文を入れる（`scripts/prepare-public.sh`）。
   - Web 画面から静的ページへのリンク（マニュアル・セキュリティ方針・回答の完了画面）と、英語の［使い方］のリンクは、英語版のページを指す。Web 画面の言語が、静的ページで決まる言語（保存した言語かブラウザの言語）と違うとき（保存できないブラウザで `?lang=` で選んだときなど）は、リンクに `?lang=` を付ける（`staticHref`）。
 - **文言の持ち方**: キーの一覧は作らず、文言を使う場所に日本語と英語を並べて書く（Web は `tr("日本語", "English")`、サーバーは `msg("日本語", "English")`。`src/shared/i18n.ts`）。日時の書式も言語で分ける（英語は `Wed, Nov 12 20:00–22:00`）。
@@ -1057,7 +1059,7 @@ CREATE TABLE rate_limits (
 | POST | `/api/guilds/{guildId}/polls/{pollId}/open` | 一覧のセッション + CSRF | 主催者本人と確かめて、その調整の主催者のセッションを発行（`to`: `edit` / `summary`） |
 | DELETE | `/api/guilds/{guildId}/polls/{pollId}` | 一覧のセッション + CSRF | 一覧から調整を削除（S2 の削除と同じ処理） |
 | POST | `/api/guilds/{guildId}/client-errors` | 一覧のセッション。CSRF のトークンは求めない（Origin と Content-Type は確かめる） | 画面で起きた、利用者には直せないエラーを知らせる（§12 の監視） |
-| GET | `/`・`/security` | なし | LP・セキュリティ方針（静的。Worker を通らず配信） |
+| GET | `/`・`/security`・`/privacy` | なし | LP・セキュリティ方針・プライバシーポリシー（静的。Worker を通らず配信） |
 | GET | `/*` | なし | 静的アセット |
 
 - セッションは **発行対象の調整 1 件に限定**（`sessions.poll_id`）。他の調整の API はセッションがあっても 403。主催者の調整一覧のセッション（`list_sessions`）は、そのサーバーで本人が主催した調整の一覧・削除と、調整を開くことにだけ使える（§6.11）。
@@ -1211,6 +1213,7 @@ DIscheduler/
 ├── public/                   # 静的ファイルの元（設定値の置き場所 __X__ を含む）
 │   ├── index.html            # S0: Bot の案内（LP）
 │   ├── security.html         # S6: セキュリティ方針（利用者向けの基準）
+│   ├── privacy.html          # S6a: プライバシーポリシー
 │   ├── answered.html         # S3a: 回答の完了
 │   ├── 404.html              # 存在しないページ（日本語と英語を並べる。存在しないパスに 404 で返す）
 │   ├── assets/answered.js    # S3a の［集計画面を見る］のリンクを作る
