@@ -428,7 +428,11 @@ export interface AnnounceDraft {
   location?: string;
 }
 
-function eventFields(d: PollData, draft: AnnounceDraft, withCheckbox = true): { element: HTMLElement; value: () => { type: "voice" | "external"; channelId: string | null; location: string } | null } {
+function eventFields(
+  d: PollData,
+  draft: AnnounceDraft,
+  withCheckbox = true,
+): { element: HTMLElement; note: HTMLElement; value: () => { type: "voice" | "external"; channelId: string | null; location: string } | null } {
   // 登録済みのイベントがあれば、最初からチェックを入れておく（この内容に更新する）
   const useEvent = h("input", { type: "checkbox", id: "ev-use", checked: draft.useEvent ?? d.slots.some((s) => s.fixedAt !== null && s.hasEvent) });
   // サーバーの既定値（§5.3.1）でボイスチャンネルを決めていれば、「ボイスチャンネル」を最初から選ぶ
@@ -474,17 +478,19 @@ function eventFields(d: PollData, draft: AnnounceDraft, withCheckbox = true): { 
       h("div", { class: "field-inline" }, typeExternal, h("label", { for: "ev-external" }, tr("場所を入力", "Enter a location")), location),
       h("div", { class: "field-inline" }, typeVoice, h("label", { for: "ev-voice" }, tr("ボイスチャンネル", "Voice channel")), voiceSel),
     ),
-    h(
-      "p",
-      { class: "muted small" },
-      tr(
-        `確定した日時（${fixedCount} 件）それぞれに、同じ内容（調整のタイトル・説明・場所）のイベントを登録します。登録済みのイベントは、この内容に更新します。開始日時が過ぎた日時には登録しません。`,
-        `A Discord event with the same details (poll title, description and location) is created for each confirmed date (${fixedCount}). Events already created are updated to these details. Dates that have already started are skipped.`,
-      ),
+  );
+  // イベントの登録の説明。スマホで決定のボタンがスクロールせずに見えるよう、呼び出し側でボタンの下に置く
+  const note = h(
+    "p",
+    { class: "muted small" },
+    tr(
+      `確定した日時（${fixedCount} 件）それぞれに、同じ内容（調整のタイトル・説明・場所）のイベントを登録します。登録済みのイベントは、この内容に更新します。開始日時が過ぎた日時には登録しません。`,
+      `A Discord event with the same details (poll title, description and location) is created for each confirmed date (${fixedCount}). Events already created are updated to these details. Dates that have already started are skipped.`,
     ),
   );
   return {
     element,
+    note,
     value: () =>
       (useEvent.checked || !withCheckbox) && fixedCount
         ? { type: typeVoice.checked ? "voice" : "external", channelId: typeVoice.checked ? voiceSel.value || null : null, location: location.value.trim() || "Discord" }
@@ -574,6 +580,7 @@ function announcePanel(d: PollData, openMode: AnnounceMode, draft: AnnounceDraft
       ev.element,
       h("div", { class: "row row-end" }, h("button", { type: "button", class: "btn btn-secondary", onClick: () => setMode(null) }, tr("キャンセル", "Cancel")), submit),
       status,
+      ev.note,
     );
   }
 
@@ -612,5 +619,6 @@ function announcePanel(d: PollData, openMode: AnnounceMode, draft: AnnounceDraft
     ev ? ev.element : null,
     h("div", { class: "row row-end" }, h("button", { type: "button", class: "btn btn-secondary", onClick: () => setMode(null) }, tr("キャンセル", "Cancel")), post),
     status,
+    ev ? ev.note : null,
   );
 }

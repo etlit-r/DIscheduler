@@ -227,6 +227,19 @@ describe("募集メッセージの候補の省略（§5.5）", () => {
     const tl = tally(s, choices as never, answers);
     expect(pickShownSlots(slots, tl, bestSlotIds(s, tl)).map((x) => x.id)).toEqual(["s1", "s2", "s3", "s7"]);
   });
+  it("確定後は、確定した日時だけを出す（ほかの候補と★は出さない）", () => {
+    const slots = [slot(0), slot(1, true), slot(2), slot(3, true)];
+    // s0 は ○1 で★になる成績
+    const answers = [{ poll_id: poll.id, slot_id: "s0", user_id: "a", choice_id: "ok", prev_choice_id: null, updated_at: 1 }];
+    const desc = buildPollMessage({ poll: { ...poll, status: "fixed" }, slots, choices, participants: [], answers, now: 1800000000 } as unknown as Parameters<typeof buildPollMessage>[0]).embeds[0]!.description;
+    expect(desc).not.toContain("★");
+    expect(desc).not.toContain("**候補**");
+    expect(desc).not.toContain(`<t:${slots[0]!.start_at}`);
+    expect(desc).not.toContain(`<t:${slots[2]!.start_at}`);
+    expect(desc).toContain(`<t:${slots[1]!.start_at}`);
+    expect(desc).toContain(`<t:${slots[3]!.start_at}`);
+    expect(desc.match(/確定:/g)!.length).toBe(2);
+  });
   it("確定した候補と★の候補を合わせて 4 件より多ければ、それらをすべて出す", () => {
     const slots = Array.from({ length: 8 }, (_, i) => slot(i, i >= 6));
     const s = slots.map((x) => ({ id: x.id, startAt: x.start_at }));
