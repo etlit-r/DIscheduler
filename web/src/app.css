@@ -47,7 +47,8 @@
 .required { color: var(--emphasis); font-weight: 700; }
 .missing-hint { color: var(--emphasis); font-weight: 700; margin: 0 0 2px; }
 .missing-hint:empty { display: none; }
-.warn-text { color: var(--c-yellow); font-weight: 700; }
+/* カードの中の説明文（.card p。site.css）より強く効かせ、カードの中でも黄色で目立たせる */
+.warn-text, .card p.warn-text { color: var(--c-yellow); font-weight: 700; }
 .small { font-size: 0.88rem; }
 .right { text-align: right; }
 .loading { color: var(--text-muted); }

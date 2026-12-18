@@ -731,7 +731,8 @@ export async function editPage(pollId: string): Promise<void> {
 
   /** 下書きのうちに、公開すると選択肢を変えられなくなることを伝える */
   function lockNote(): HTMLElement {
-    return h("p", { class: "small warn-text" }, tr("公開すると、選択肢は変更できなくなります。公開する前に決めてください。", "After publishing, the answer choices can't be changed. Decide them before publishing."));
+    // 選択肢を変えるのはふつうの操作ではないので、目立たせず、ほかの説明と同じ灰色で書く
+    return h("p", { class: "muted small" }, tr("公開すると、選択肢は変更できなくなります。公開する前に決めてください。", "After publishing, the answer choices can't be changed. Decide them before publishing."));
   }
 
   function participantSection(): HTMLElement {
