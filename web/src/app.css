@@ -47,6 +47,7 @@
 .required { color: var(--emphasis); font-weight: 700; }
 .missing-hint { color: var(--emphasis); font-weight: 700; margin: 0 0 2px; }
 .missing-hint:empty { display: none; }
+.warn-text { color: var(--c-yellow); font-weight: 700; }
 .small { font-size: 0.88rem; }
 .right { text-align: right; }
 .loading { color: var(--text-muted); }
@@ -60,6 +61,8 @@
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .row-end { justify-content: flex-end; }
 .sticky-actions { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0; border-top: 1px solid var(--border); z-index: 2; }
+.sticky-actions .sticky-row { margin: 0; }
+.sticky-actions .publish-hint .missing-hint { margin: 0 0 6px; }
 
 .field { display: grid; gap: 4px; margin: 0 0 12px; }
 .field label { font-weight: 600; }
@@ -304,6 +307,8 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; accent-
 .modal::backdrop { background: rgb(0 0 0 / 55%); }
 .modal > * + * { margin-top: 12px; }
 .modal-title { margin: 0; font-size: 1.15rem; }
+/* @everyone の確認など、取り消せない通知の前に出すポップアップ */
+.modal-warn { border-color: var(--c-yellow); border-top-width: 4px; }
 .dialog-error { color: var(--c-red); }
 
 /* 画面は操作のたびに描き直すので、ブラウザの自動のスクロール調整（scroll anchoring）を止める。

@@ -1,6 +1,6 @@
 // S2: 調整の作成・編集（主催者。docs/design.md §6.3, §6.9）
 import { ApiError, apiError, loadPoll, request, type PollData } from "../lib/api";
-import { browserTimeZone, choiceMark, dateTimeText, rememberDonation, showError, slotText, statusBanner, syncPanel, timeZoneSelect, errorText, toast } from "../ui/common";
+import { browserTimeZone, choiceMark, confirmEveryone, mentionsEveryone, dateTimeText, rememberDonation, showError, slotText, statusBanner, syncPanel, timeZoneSelect, errorText, toast } from "../ui/common";
 import { h, notice, render, setTitle } from "../lib/dom";
 import {
   CHOICE_COLORS,
@@ -135,6 +135,10 @@ export async function editPage(pollId: string): Promise<void> {
         h("strong", {}, tr("※予定が始まったあとになる日時には投稿しません", "No reminder is posted if this time would be after the event starts")),
         tr("（例: 当日 17:00 にすると、17:00 より前に始まる予定には投稿しません）。", " (e.g. with 17:00 on the day, events that start before 17:00 get no reminder)."),
       ),
+      // チャンネルのメンバーで決めた調整では、リマインドも @everyone で投稿することを書いておく（リマインドは自動で投稿され、その時に確かめられないため）
+      mentionsEveryone(d, mentionEveryone)
+        ? h("p", { class: "small warn-text" }, tr("リマインドは @everyone にメンションして投稿します（このチャンネルを見られる全員に通知が届きます）。", "Reminders mention @everyone (everyone who can see this channel is notified)."))
+        : null,
     );
   }
 
@@ -238,7 +242,9 @@ export async function editPage(pollId: string): Promise<void> {
    * 再通知を投稿する。投稿できなければエラーの文言を返す（ボタンの近くに出すため）。
    * 投稿できたら画面を読み込み直して知らせる（読み込み直しの失敗は、run が画面の上に出す）
    */
-  async function renotify(onPosted?: () => void): Promise<string | null> {
+  async function renotify(onPosted?: () => void): Promise<string | null | false> {
+    // @everyone にメンションするときは、投稿する前に必ず確かめる。やめたら false
+    if (mentionsEveryone(d) && !(await confirmEveryone(tr("募集メッセージへの返信で、@everyone にメンションして知らせ直します。", "The poll will be re-announced in a reply to the poll message, mentioning @everyone.")))) return false;
     try {
       await request("POST", `/api/polls/${pollId}/renotify`, {});
     } catch (e) {
@@ -270,7 +276,11 @@ export async function editPage(pollId: string): Promise<void> {
             later.disabled = true;
             // 投稿できたら閉じてから読み込み直す（読み込み直しに失敗しても、閉じたポップアップに出さないように）
             const error = await renotify(() => dialog.close());
-            if (error) {
+            if (error === false) {
+              send.disabled = false;
+              later.disabled = false;
+              send.focus();
+            } else if (error) {
               send.disabled = false;
               later.disabled = false;
               status.textContent = error;
@@ -311,7 +321,8 @@ export async function editPage(pollId: string): Promise<void> {
           run(async () => {
             btn.disabled = true;
             const error = await renotify();
-            if (error) {
+            if (error === false) btn.disabled = false;
+            else if (error) {
               btn.disabled = false;
               status.textContent = ` ${error}`;
             }
@@ -781,7 +792,7 @@ export async function editPage(pollId: string): Promise<void> {
         "fieldset",
         {},
         h("legend", {}, tr("決め方", "How to choose"), isDraft ? "" : tr("（公開後は変更できません）", " (can't be changed after publishing)")),
-        h("div", { class: "field-inline field-check" }, modeAuto, h("label", { for: "mode-auto" }, tr("自動（チャンネルのメンバー・ロールのメンバー）", "Automatic (channel members or role members)"))),
+        h("div", { class: "field-inline field-check" }, modeAuto, h("label", { for: "mode-auto" }, tr("自動（ロールのメンバー。ロールなしならチャンネルを見られる全員）", "Automatic (role members, or everyone who can see the channel without a role)"))),
         h("div", { class: "field-inline field-check" }, modeManual, h("label", { for: "mode-manual" }, tr("手動で選ぶ", "Choose manually"))),
         h("div", { class: "field-inline" }, h("label", { for: "role" }, tr("ロール", "Role")), roleSel),
         roleHint(),
@@ -823,7 +834,12 @@ export async function editPage(pollId: string): Promise<void> {
    * 公開時のお知らせと予定のリマインドは、ロールがあればそのロールに、手動なら参加者 1 人ずつに、どちらでもなければ @everyone にメンションするため（§5.5、§5.7）
    */
   function roleHint(): HTMLElement | null {
-    if (!isDraft) return null;
+    if (!isDraft) {
+      // 公開後は決め方を変えられないので、いまの参加者の決め方とメンションの相手だけを書く
+      return d.poll.targetType === "channel"
+        ? h("p", { class: "muted small" }, tr("参加者は、このチャンネルを見られるメンバー全員（Bot を除く）です。お知らせは @everyone にメンションして投稿します。", "The participants are all members who can see this channel (excluding bots). Announcements mention @everyone."))
+        : null;
+    }
     if (d.poll.targetType === "role") {
       return h("p", { class: "muted small" }, tr("公開したときと予定のリマインドで、このロールにメンションして知らせます。", "This role is mentioned when the poll is published and in event reminders."));
     }
@@ -837,10 +853,31 @@ export async function editPage(pollId: string): Promise<void> {
         ),
       );
     }
+    // ロールが「なし（このチャンネルのメンバー）」のとき。誰が参加者になり、誰に通知が届くかをはっきり書く
     return notice(
-      "info",
-      h("strong", {}, tr("参加者は「自動」でロールを選んで決めるのがおすすめです。", "We recommend choosing participants with \"Automatic\" and a role.")),
-      tr(" 公開したときと予定のリマインドで、そのロールのメンバーにだけ通知が届きます。ロールを選ばないと、@everyone でチャンネルの全員に通知します。", " Then only that role's members are notified when the poll is published and in event reminders. Without a role, everyone in the channel is notified with @everyone."),
+      "warn",
+      h(
+        "p",
+        {},
+        h("strong", {}, tr(`いまは、このチャンネルを見られるメンバー全員（Bot を除く ${d.participants.length} 名）が参加者です。`, `Right now, all ${d.participants.length} members who can see this channel (excluding bots) are participants.`)),
+        tr(
+          " ロールを「なし（このチャンネルのメンバー）」にすると、チャンネルを見られる人がそのまま参加者になります。",
+          " With the role set to \"None (members of this channel)\", everyone who can see the channel becomes a participant.",
+        ),
+      ),
+      h(
+        "p",
+        {},
+        tr(
+          "公開したとき・調整の再通知・確定のお知らせ・予定のリマインドは、@everyone にメンションしてチャンネルの全員に通知します（公開や再通知の前には確認を出します）。",
+          "When the poll is published, re-announced, when dates are announced and in event reminders, @everyone is mentioned and everyone in the channel is notified (you'll be asked to confirm before publishing or re-announcing).",
+        ),
+      ),
+      h(
+        "p",
+        {},
+        h("strong", {}, tr("通知する相手を絞るには、上の「ロール」でロールを選ぶか、「手動で選ぶ」にしてください。", "To notify fewer people, choose a role above, or \"Choose manually\".")),
+      ),
     );
   }
 
@@ -864,15 +901,11 @@ export async function editPage(pollId: string): Promise<void> {
     /** 公開に足りない項目（例: 「タイトルを入力してください。」） */
     const missingText = () => {
       const items = [!title.trim() ? tr("タイトル", "Title") : null, slots.length === 0 ? tr("候補日時", "Date options") : null].filter((x): x is string => x !== null);
-      return items.length ? tr(`${items.join("と")}を入力してください。`, `Enter ${items.join(" and ").toLowerCase()}.`) : "";
+      return items.length ? tr(`公開するには、${items.join("と")}を入力してください。`, `To publish, enter ${items.join(" and ").toLowerCase()}.`) : "";
     };
-    const missingHint = h("p", { class: "missing-hint small right", aria: { live: "polite" } }, missingText());
-    const publishHint = h(
-      "div",
-      { hidden: !isDraft || canPublish() },
-      missingHint,
-      h("p", { class: "muted small right" }, tr("公開するには、タイトルと候補日時（1 件以上）が必要です。", "To publish, you need a title and at least one date option.")),
-    );
+    // 公開ボタンが押せない理由は、下に固定したボタンの列の中（ボタンのすぐ上）に出す（ページの末尾に出しても、ボタンを見ている人は気づけないため）
+    const missingHint = h("p", { id: "publish-missing", class: "missing-hint small right", aria: { live: "polite" } }, missingText());
+    const publishHint = h("div", { class: "publish-hint", hidden: !isDraft || canPublish() }, missingHint);
     const updatePublishHint = () => {
       publishHint.hidden = !isDraft || canPublish();
       missingHint.textContent = missingText();
@@ -918,8 +951,23 @@ export async function editPage(pollId: string): Promise<void> {
           type: "button",
           class: "btn btn-primary",
           disabled: !canPublish(),
+          aria: { describedby: "publish-missing" },
           onClick: () => run(async () => {
             if (!confirmPendingDates()) return;
+            // 公開時のお知らせが @everyone にメンションするときは、投稿する前に必ず確かめる
+            if (
+              mentionsEveryone(d, mentionEveryone) &&
+              !(await confirmEveryone(
+                tr("公開すると、募集のお知らせを @everyone にメンションしてチャンネルに投稿します。", "Publishing posts the poll announcement to the channel, mentioning @everyone."),
+                [
+                  tr("調整の再通知・確定のお知らせ・予定のリマインドも @everyone にメンションして投稿します。", "Re-announcements, date announcements and event reminders will also mention @everyone."),
+                  ...(d.poll.targetType === "channel"
+                    ? [tr("通知する相手を絞るには、［キャンセル］を押して、「参加者」でロールを選ぶか「手動で選ぶ」にしてください。", "To notify fewer people, press [Cancel], then choose a role or \"Choose manually\" under \"Participants\".")]
+                    : []),
+                ],
+                tr("@everyone で公開する", "Publish with @everyone"),
+              ))
+            ) return;
             await save();
             const r = await request<{ redirect: string }>("POST", `/api/polls/${pollId}/publish`, {});
             location.assign(r.redirect);
@@ -957,12 +1005,16 @@ export async function editPage(pollId: string): Promise<void> {
         bottomError,
         h(
           "div",
-          { class: "row row-end sticky-actions" },
-          isDraft ? null : h("a", { class: "btn btn-secondary", href: `/p/${pollId}` }, tr("集計画面へ", "Go to results")),
-          saveBtn,
-          publishBtn,
+          { class: "sticky-actions" },
+          publishHint,
+          h(
+            "div",
+            { class: "row row-end sticky-row" },
+            isDraft ? null : h("a", { class: "btn btn-secondary", href: `/p/${pollId}` }, tr("集計画面へ", "Go to results")),
+            saveBtn,
+            publishBtn,
+          ),
         ),
-        publishHint,
         h(
           "section",
           { class: "card danger-zone" },

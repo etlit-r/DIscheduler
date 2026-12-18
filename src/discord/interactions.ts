@@ -210,8 +210,8 @@ async function handleCreate(env: Env, i: Interaction, origin: string, guildId: s
     lines.push(
       "",
       t(
-        "💡 参加者はロールで決めるのがおすすめです。公開したときと予定のリマインドで、そのロールのメンバーにだけ通知が届きます（ロールがないと @everyone で通知します）。作成画面の「参加者」か、`/schedule` の `role` で選べます。",
-        "💡 We recommend choosing participants by role. Then only that role's members are notified when the poll is published and in event reminders (without a role, @everyone is notified). Choose it under \"Participants\" on the edit page, or with the `role` option of `/schedule`.",
+        "💡 参加者はロールで決めるのがおすすめです。いまはロールを選んでいないので、**このチャンネルを見られるメンバー全員**が参加者になり、公開したときと予定のリマインドは @everyone で全員に通知します。ロールを選ぶと、そのロールのメンバーだけが参加者になり、通知もそのロールにだけ届きます。作成画面の「参加者」か、`/schedule` の `role` で選べます。",
+        "💡 We recommend choosing participants by role. No role is selected now, so **everyone who can see this channel** becomes a participant, and @everyone is notified when the poll is published and in event reminders. With a role, only that role's members become participants and are notified. Choose it under \"Participants\" on the edit page, or with the `role` option of `/schedule`.",
       ),
     );
   }

@@ -1,6 +1,6 @@
 // S4: 集計・確定（docs/design.md §6.5）
 import { loadPoll, request, type PollData } from "../lib/api";
-import { choiceMark, dateTimeText, donationLine, memberMatrix, mountViewerTzSwitch, rememberDonation, showError, slotText, STATUS_LABEL, statusBanner, syncPanel, viewerTimeZone, errorText } from "../ui/common";
+import { choiceMark, confirmEveryone, dateTimeText, mentionsEveryone, donationLine, memberMatrix, mountViewerTzSwitch, rememberDonation, showError, slotText, STATUS_LABEL, statusBanner, syncPanel, viewerTimeZone, errorText } from "../ui/common";
 import { h, lineIcon, notice, render, setTitle } from "../lib/dom";
 import { bestSlotIds, compareSlots, LIMITS, reminderAt, tally, UNANSWERED } from "../../../src/shared/model";
 import { tr } from "../lib/i18n";
@@ -240,6 +240,8 @@ export async function summaryPage(pollId: string): Promise<void> {
         type: "button",
         class: "btn btn-primary",
         onClick: async () => {
+          // @everyone にメンションするときは、投稿する前に必ず確かめる
+          if (mention.checked && mentionsEveryone(d, true) && !(await confirmEveryone(tr("確定のお知らせを、@everyone にメンションしてチャンネルに投稿します。", "The date announcement will be posted to the channel, mentioning @everyone.")))) return;
           yes.disabled = true;
           no.disabled = true;
           status.hidden = true;
@@ -595,6 +597,8 @@ function announcePanel(d: PollData, openMode: AnnounceMode, draft: AnnounceDraft
       type: "button",
       class: "btn btn-primary",
       onClick: async () => {
+        // @everyone にメンションするときは、投稿する前に必ず確かめる
+        if (mention.checked && mentionsEveryone(d, true) && !(await confirmEveryone(tr("確定のお知らせを、@everyone にメンションしてチャンネルに投稿します。", "The date announcement will be posted to the channel, mentioning @everyone.")))) return;
         post.disabled = true;
         status.textContent = tr("投稿しています…", "Posting…");
         try {

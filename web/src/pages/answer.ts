@@ -1,5 +1,5 @@
 // S3: 回答入力（各候補の集計つき。docs/design.md §6.4）
-import { loadPoll, request, type PollData } from "../lib/api";
+import { ApiError, loadPoll, request, type PollData } from "../lib/api";
 import { choiceMark, dateTimeText, memberMatrix, mountViewerTzSwitch, timeZoneLabel, rememberDonation, showError, slotText, statusBanner, viewerTimeZone, errorText } from "../ui/common";
 import { h, notice, render, setTitle } from "../lib/dom";
 import { canAnswer, tally } from "../../../src/shared/model";
@@ -58,6 +58,69 @@ export async function answerPage(pollId: string): Promise<void> {
       showError(e, "answer");
     }
   };
+
+  /**
+   * 回答の途中で主催者が選択肢を変えて、保存できなかったとき。ポップアップ（モーダルのダイアログ）で［再読み込み］を出す。
+   * 再読み込みは画面の中で最新の選択肢を読み込み直すだけで、入力した回答・ひとことは残す（なくなった選択肢を選んでいた候補だけ未回答に戻し、目立たせる）
+   */
+  function openChoicesChangedDialog(): void {
+    const dialog = h("dialog", { class: "modal modal-warn", aria: { labelledby: "choices-changed-title" } });
+    const status = h("p", { class: "dialog-error", role: "alert" });
+    status.hidden = true;
+    const later = h("button", { type: "button", class: "btn btn-secondary", onClick: () => dialog.close() }, tr("閉じる", "Close"));
+    const reloadBtn: HTMLButtonElement = h(
+      "button",
+      {
+        type: "button",
+        class: "btn btn-primary",
+        onClick: async () => {
+          reloadBtn.disabled = true;
+          later.disabled = true;
+          try {
+            data = await loadPoll(pollId);
+          } catch (e) {
+            status.textContent = errorText(e, "answer", tr("読み込めませんでした。", "Couldn't load the poll."));
+            status.hidden = false;
+            reloadBtn.disabled = false;
+            later.disabled = false;
+            return;
+          }
+          // なくなった選択肢を選んでいた候補は、未回答に戻す（候補がなくなったものも外す）
+          const choiceIds = new Set(data.choices.map((c) => c.id));
+          const slotIds = new Set(data.slots.map((s) => s.id));
+          let cleared = 0;
+          for (const [slotId, choiceId] of [...draft]) {
+            if (!slotIds.has(slotId)) draft.delete(slotId);
+            else if (!choiceIds.has(choiceId)) {
+              draft.delete(slotId);
+              cleared++;
+            }
+          }
+          showMissing = data.slots.some((s) => !draft.has(s.id));
+          message = notice(
+            cleared ? "warn" : "ok",
+            cleared
+              ? tr(`最新の選択肢を読み込みました。なくなった選択肢を選んでいた ${cleared} 件の候補を未回答に戻したので、選び直してから［保存する］を押してください。`, `Loaded the latest answer choices. ${cleared} date option(s) used a choice that no longer exists and are now unanswered. Choose again, then press [Save].`)
+              : tr("最新の選択肢を読み込みました。入力した回答は残しています。内容を確かめて、もう一度［保存する］を押してください。", "Loaded the latest answer choices. Your answers were kept. Check them and press [Save] again."),
+          );
+          dialog.close();
+          draw();
+        },
+      },
+      tr("再読み込み", "Reload"),
+    );
+    dialog.append(
+      h("h2", { id: "choices-changed-title", class: "modal-title" }, tr("回答の選択肢が変更されました", "The answer choices have changed")),
+      h("p", {}, tr("入力している間に、主催者が回答の選択肢を変更したため、保存できませんでした。", "Your answers couldn't be saved because the organizer changed the answer choices while you were answering.")),
+      h("p", {}, tr("［再読み込み］を押すと、最新の選択肢を読み込みます。入力した回答とひとことは残ります（なくなった選択肢を選んでいた候補だけ、選び直しが必要です）。", "Press [Reload] to load the latest choices. Your answers and comment are kept (only date options that used a removed choice need to be chosen again).")),
+      status,
+      h("div", { class: "row row-end" }, later, reloadBtn),
+    );
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    reloadBtn.focus();
+  }
 
   // 保存しないまま離れようとしたら確かめる
   window.addEventListener("beforeunload", (e) => {
@@ -209,8 +272,13 @@ export async function answerPage(pollId: string): Promise<void> {
             leaving = true;
             location.assign(`${staticHref("/answered", "/en/answered")}#p=${pollId}`);
           } catch (err) {
-            message = notice("error", errorText(err, "answer", tr("保存できませんでした。", "Couldn't save.")));
             saveBtn.disabled = false;
+            // 選択肢が変わっていたら、ポップアップで再読み込みを促す（入力は残したまま読み込み直せるように）
+            if (err instanceof ApiError && err.code === "choices_changed") {
+              openChoicesChangedDialog();
+              return;
+            }
+            message = notice("error", errorText(err, "answer", tr("保存できませんでした。", "Couldn't save.")));
             draw();
           }
         },
