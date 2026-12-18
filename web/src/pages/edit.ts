@@ -138,13 +138,17 @@ export async function editPage(pollId: string): Promise<void> {
     );
   }
 
+  /**
+   * 読み込み直す。まだ保存していない候補・選択肢の変更は残す（参加者の追加・外す、再通知などのあとに、入力した候補が消えないように）。
+   * 保存したあとは変更済みの印が消えているので、保存した内容で描き直す
+   */
   async function reloadAll(msg?: HTMLElement) {
     d = await loadPoll(pollId);
-    slots = d.slots.map((s) => ({ ...s }));
-    choices = d.choices.map((c) => ({ ...c }));
-    slotsChanged = false;
-    choicesChanged = false;
-    reassign.clear();
+    if (!slotsChanged) slots = d.slots.map((s) => ({ ...s }));
+    if (!choicesChanged) {
+      choices = d.choices.map((c) => ({ ...c }));
+      reassign.clear();
+    }
     message = msg ?? null;
     draw();
   }

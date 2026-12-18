@@ -193,6 +193,11 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; accent-
 .choice-btn-compact { justify-content: center; min-width: 44px; padding: 6px; }
 .choice-legend { margin: 0 0 6px; }
 .answer-form { display: grid; gap: 12px; }
+/* 回答画面の下に固定した保存ボタンの列。未保存の知らせと、未回答の行の案内をボタンの上に出す */
+.answer-actions .row { margin: 0; }
+.answer-actions .dirty-note, .answer-actions .missing-hint { margin: 0 0 6px; text-align: right; }
+.dirty-note { color: var(--c-yellow); font-weight: 700; }
+.answer-row.is-missing { background: var(--c-red-soft); box-shadow: inset 3px 0 0 var(--c-red); }
 
 .star { color: var(--star); font-weight: 700; }
 .badge { display: inline-block; font-size: 0.78rem; font-weight: 700; border-radius: 999px; padding: 1px 8px; }

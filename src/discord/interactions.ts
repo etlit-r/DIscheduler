@@ -215,6 +215,22 @@ async function handleCreate(env: Env, i: Interaction, origin: string, guildId: s
       ),
     );
   }
+  // ほかに作成途中（タイトルか候補を入力した）の下書きがあれば、続きはそちらから開けることを伝える（新しい下書きが開いて、前の作業が消えたと思わないように）
+  const inProgress = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM polls WHERE organizer_id = ? AND channel_id = ? AND status = 'draft' AND id <> ? " +
+      "AND (title IS NOT NULL OR EXISTS (SELECT 1 FROM slots WHERE slots.poll_id = polls.id))",
+  )
+    .bind(userId, channelId, result.pollId)
+    .first<{ n: number }>();
+  if (inProgress && inProgress.n > 0) {
+    lines.push(
+      "",
+      t(
+        `📝 このチャンネルに作成途中の下書きが ${inProgress.n} 件あります。続きを入力するときは、［作成した調整を管理］から開いてください。`,
+        `📝 You have ${inProgress.n} draft poll(s) in progress in this channel. To continue one, open it from [Manage my polls].`,
+      ),
+    );
+  }
   if (result.notice) lines.push("", `⚠️ ${pick(result.notice, langOf(i))}`);
   await editOriginal(env, i, lines.join("\n"), [
     { type: 1, components: [linkButton(t("調整を作成する", "Create the poll"), url)] },
