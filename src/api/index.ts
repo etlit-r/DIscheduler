@@ -360,7 +360,16 @@ polls.put("/:id/slots", async (c) => {
     seen.add(key);
   }
   const keepIds = new Set(body.slots.filter((s) => s.id).map((s) => s.id!));
-  if (existing.some((s) => s.fixed_at !== null && !keepIds.has(s.id))) throw new AppError(409, "fixed_slot", msg("確定した候補は削除できません。確定を取り消してから削除してください。", "You can't delete a confirmed date. Cancel the confirmation first."));
+  // 公開後は候補日時を追加することだけできる。すでにある候補の日時の変更・削除はできない（回答の意味が途中で変わらないように。§6.3）
+  if (poll.status !== "draft") {
+    const unchanged = existing.every((old) => {
+      const s = body.slots.find((x) => x.id === old.id);
+      return s !== undefined && s.startAt === old.start_at && s.endAt === old.end_at && s.allDay === (old.all_day === 1);
+    });
+    if (!unchanged) {
+      throw new AppError(409, "slots_locked", msg("公開後は、候補日時を追加することだけできます。すでにある候補の変更・削除はできません。", "After publishing, you can only add date options. Existing date options can't be changed or deleted."));
+    }
+  }
   const sorted = [...body.slots].sort((a, b) => a.startAt - b.startAt);
   const stmts: D1PreparedStatement[] = [];
   for (const old of existing) {
@@ -385,21 +394,10 @@ polls.put("/:id/slots", async (c) => {
   // 新しく追加した候補の時間帯を、サーバーの最近使った時間帯として覚える（§6.3.1）
   const newRanges = rangesFromSlots(body.slots.filter((s) => !s.id), poll.timezone);
   if (newRanges.length) stmts.push(saveRecentTimesStatement(db, poll.guild_id, mergeRanges(newRanges, await getRecentTimes(db, poll.guild_id)), now));
-  // 確定した候補の日時が変わったら、データの削除時刻も決め直す（いちばん遅い確定日時から 10 日後）
-  stmts.push(poll.status === "fixed" ? refreshFixedStatement(db, poll, now) : db.prepare("UPDATE polls SET updated_at = ? WHERE id = ?").bind(now, poll.id));
+  stmts.push(db.prepare("UPDATE polls SET updated_at = ? WHERE id = ?").bind(now, poll.id));
   await db.batch(stmts);
   if (poll.status !== "draft") c.executionCtx.waitUntil(syncNow(c.env, poll.id));
-  // 確定した候補の日時を変えたときは、登録済みの Discord イベントの日時も合わせる
-  const warnings: Msg[] = [];
-  for (const oldFixed of existing) {
-    if (!oldFixed.discord_event_id) continue;
-    const newFixed = body.slots.find((s) => s.id === oldFixed.id);
-    if (newFixed && (oldFixed.start_at !== newFixed.startAt || oldFixed.end_at !== newFixed.endAt || (oldFixed.all_day === 1) !== newFixed.allDay)) {
-      const err = await updateEventTime(c.env, poll, oldFixed, { start_at: newFixed.startAt, end_at: newFixed.endAt, all_day: newFixed.allDay ? 1 : 0 });
-      if (err && !warnings.some((w) => w.ja === err.ja)) warnings.push(err);
-    }
-  }
-  return c.json({ ok: true, updatedAt: now, warnings: localize(c, warnings) });
+  return c.json({ ok: true, updatedAt: now, warnings: [] });
 });
 
 polls.put("/:id/choices", async (c) => {
@@ -616,7 +614,7 @@ polls.put("/:id/answers/me", async (c) => {
   const choiceIds = new Set(choices.map((ch) => ch.id));
   const seen = new Set<string>();
   for (const a of body.answers) {
-    if (!slotIds.has(a.slotId) || !choiceIds.has(a.choiceId)) throw new AppError(400, "invalid", msg("候補または選択肢が見つかりません。画面を再読み込みしてください。", "Date option or answer choice not found. Please reload the page."));
+    if (!slotIds.has(a.slotId) || !choiceIds.has(a.choiceId)) throw new AppError(400, "invalid", msg("候補または選択肢が見つかりません。画面の［↻ 更新］を押してから、もう一度保存してください。", "Date option or answer choice not found. Press [↻ Refresh] on the page, then save again."));
     if (seen.has(a.slotId)) throw new AppError(400, "invalid", msg("同じ候補への回答が重複しています。", "There are two answers for the same date option."));
     seen.add(a.slotId);
   }
@@ -852,26 +850,6 @@ polls.post("/:id/events", async (c) => {
   const warnings = await registerEvents(c.env, poll, fixed, body.event);
   return c.json({ ok: true, warnings: localize(c, warnings) });
 });
-
-/** 登録済みの Discord イベントの日時だけを変える（場所などはそのまま） */
-async function updateEventTime(env: Env, poll: PollRow, slot: SlotRow, time: { start_at: number; end_at: number | null; all_day: number }): Promise<Msg | null> {
-  if (!slot.discord_event_id) return null;
-  if (time.start_at <= nowSec() + 60) return msg("確定した候補の開始日時が過ぎているため、Discord イベントの日時は変更しませんでした。", "The confirmed date has already started, so the Discord event's time was not changed.");
-  const end = time.end_at ?? time.start_at + (time.all_day ? DAY : 3600);
-  try {
-    await discord(env, "PATCH", `/guilds/${poll.guild_id}/scheduled-events/${slot.discord_event_id}`, {
-      scheduled_start_time: new Date(time.start_at * 1000).toISOString(),
-      scheduled_end_time: new Date(end * 1000).toISOString(),
-    });
-    return null;
-  } catch (e) {
-    if (e instanceof DiscordError && e.status === 404) {
-      await env.DB.prepare("UPDATE slots SET discord_event_id = NULL WHERE id = ?").bind(slot.id).run();
-      return null;
-    }
-    return msg("Discord イベントの日時を変更できませんでした。Discord で変更してください。", "Couldn't change the Discord event's time. Please change it in Discord.");
-  }
-}
 
 async function upsertEvent(
   env: Env,

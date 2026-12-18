@@ -437,6 +437,19 @@ export async function editPage(pollId: string): Promise<void> {
     ];
   }
 
+  /** 公開後に候補を追加して保存するときは、あとから消せないことを確かめる。やめるなら false */
+  function confirmNewSlots(): boolean {
+    if (isDraft || !slotsChanged) return true;
+    const added = slots.filter((s) => s.id === null);
+    if (!added.length) return true;
+    return confirm(
+      tr(
+        `次の ${added.length} 件の候補日時を追加します。公開後は、追加した候補をあとから変更・削除できません。よろしいですか？\n\n${added.map((s) => `・${formatSlot(s, tz)}`).join("\n")}`,
+        `Add these ${added.length} date option(s)? After publishing, added options can't be changed or deleted later.\n\n${added.map((s) => `- ${formatSlot(s, tz)}`).join("\n")}`,
+      ),
+    );
+  }
+
   /** 選んだ日付を候補に追加しないまま保存しようとしたら確かめる。追加しに戻るなら false */
   function confirmPendingDates(): boolean {
     if (selectedDates.size === 0) return true;
@@ -569,17 +582,15 @@ export async function editPage(pollId: string): Promise<void> {
     const preset = (label: string, s: string, e: string) =>
       h("button", { type: "button", class: "btn btn-small btn-raised", onClick: () => { startTime = s; endTime = e; allDay = false; draw(); } }, label);
     const list = h("ul", { class: "slot-list" });
-    const fixedIds = new Set(d.slots.filter((x) => x.fixedAt !== null).map((x) => x.id));
     for (const s of slots) {
-      const hasAnswers = s.id !== null && d.answers.some((a) => a.slotId === s.id);
-      // 確定した候補（保存済みで id が一致するもの）は削除できないので、× を出さない
-      const isFixed = s.id !== null && fixedIds.has(s.id);
+      // 公開後は、保存済みの候補は変更・削除できない（追加だけできる。§6.3）。まだ保存していない追加分だけ × で外せる
+      const locked = !isDraft && s.id !== null;
       list.appendChild(
         h(
           "li",
           {},
-          h("span", {}, slotText(s, tz, tz).main),
-          isFixed
+          h("span", {}, slotText(s, tz, tz).main, !isDraft && s.id === null ? h("span", { class: "muted small" }, tr("（未保存）", " (not saved)")) : null),
+          locked
             ? null
             : h(
                 "button",
@@ -588,7 +599,6 @@ export async function editPage(pollId: string): Promise<void> {
                   class: "btn btn-secondary btn-small",
                   aria: { label: tr(`${formatSlot(s, tz)} を削除`, `Delete ${formatSlot(s, tz)}`) },
                   onClick: () => {
-                    if (hasAnswers && !confirm(tr("この候補には回答があります。削除すると回答も消えます。よろしいですか？", "This date option has answers. Deleting it also deletes those answers. Continue?"))) return;
                     slots = slots.filter((x) => x !== s);
                     slotsChanged = true;
                     draw();
@@ -631,6 +641,13 @@ export async function editPage(pollId: string): Promise<void> {
       ),
       h("h2", { class: "card-title" }, tr(`③ 候補一覧（${slots.length} 件）`, `3. Date options (${slots.length})`)),
       slots.length ? list : h("p", { class: "muted" }, tr("まだ候補がありません。", "No date options yet.")),
+      h(
+        "p",
+        { class: "muted small" },
+        isDraft
+          ? tr("公開すると、すでにある候補日時は変更・削除できなくなります（追加はできます）。", "After publishing, existing date options can't be changed or deleted (you can still add new ones).")
+          : tr("公開後は、候補日時を追加することだけできます。すでにある候補は変更・削除できません（回答の意味が途中で変わらないようにするため）。", "After publishing, you can only add date options. Existing ones can't be changed or deleted (so that answers keep their meaning)."),
+      ),
     );
   }
 
@@ -950,6 +967,7 @@ export async function editPage(pollId: string): Promise<void> {
       class: isDraft ? "btn btn-secondary" : "btn btn-primary",
       onClick: () => run(async () => {
         if (!confirmPendingDates()) return;
+        if (!confirmNewSlots()) return;
         // 公開後に「参加者以外が［回答する］を押したとき」を変えたら、チャンネルに知らせ直すよう案内する（§5.3）
         const joinPolicyChanged = !isDraft && joinPolicy !== d.poll.joinPolicy;
         const warnings = await save();

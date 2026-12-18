@@ -37,20 +37,13 @@ export async function answerPage(pollId: string): Promise<void> {
   let saveError: HTMLElement | null = null;
 
   /**
-   * 読み込み直したあと、手元の選択のうち、なくなった候補を選んでいたものを外す（主催者は公開後も候補日時を削除できる）。外した件数を返す。
-   * 選択肢は公開後に変わらないが、念のため、ない選択肢を選んでいたものも外す（保存すると「見つかりません」で失敗するため）
+   * 読み込み直したあと、手元の選択のうち、ない候補・選択肢を選んでいたものを外す。
+   * 公開後は候補日時も選択肢も消えないので、ふつうは何も外さない（念のため。残すと保存が「見つかりません」で失敗するため）
    */
-  const pruneDraft = (): number => {
+  const pruneDraft = (): void => {
     const choiceIds = new Set(data.choices.map((c) => c.id));
     const slotIds = new Set(data.slots.map((s) => s.id));
-    let removed = 0;
-    for (const [slotId, choiceId] of [...draft]) {
-      if (!slotIds.has(slotId) || !choiceIds.has(choiceId)) {
-        draft.delete(slotId);
-        removed++;
-      }
-    }
-    return removed;
+    for (const [slotId, choiceId] of [...draft]) if (!slotIds.has(slotId) || !choiceIds.has(choiceId)) draft.delete(slotId);
   };
 
   /** 保存済みの自分の回答とひとことで、手元の入力を作り直す（入力していないときの読み直しで、ほかの端末で保存した内容などに合わせる） */
@@ -72,14 +65,20 @@ export async function answerPage(pollId: string): Promise<void> {
   const reload = async (msg?: HTMLElement) => {
     try {
       const dirty = isDirty();
+      const before = new Set(data.slots.map((s) => s.id));
       data = await loadPoll(pollId);
       message = msg ?? null;
       if (!dirty) {
         // 入力していなければ、保存済みの内容に合わせる
         resetDraft();
-      } else if (pruneDraft()) {
-        // 入力している間に、主催者が候補日時を削除していたら、その分を外して知らせる（別のタブから戻ったときの読み直しなど）
-        message = notice("warn", tr("主催者が候補日時を変更しました。なくなった候補の選択は外し、ほかの入力は残しています。内容を確かめてから［保存する］を押してください。", "The organizer changed the date options. Selections for removed options were cleared and the rest of your input was kept. Check it, then press [Save]."));
+      } else {
+        pruneDraft();
+        // 入力している間に、主催者が候補日時を追加していたら知らせる（別のタブから戻ったときの読み直しなど）。入力はそのまま残す
+        const added = data.slots.filter((s) => !before.has(s.id)).length;
+        if (added) {
+          showMissing = true;
+          message = notice("warn", tr(`主催者が候補日時を ${added} 件追加しました。入力した回答は残しています。色の付いた行も選んでから［保存する］を押してください。`, `The organizer added ${added} date option(s). Your answers were kept. Also choose the highlighted rows, then press [Save].`));
+        }
       }
       draw();
     } catch (e) {

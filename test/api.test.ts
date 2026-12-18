@@ -774,19 +774,24 @@ describe("2 回目のレビューの修正", () => {
     expect((await call(jsonReq("PATCH", `/api/polls/${s.pollId}`, { deadlineAt: 2000 }, org))).status).toBe(400);
   });
 
-  it("確定した候補の日時を変えると、Discord イベントの日時も変える", async () => {
-    const calls = mockDiscord((c) => (c.method === "POST" && c.path.includes("scheduled-events") ? { id: "700000000000000010" } : {}));
+  it("公開後は候補日時を追加することだけでき、すでにある候補の変更・削除はできない（§6.3）", async () => {
+    mockDiscord(() => ({}));
     const s = await seedPoll();
     const org = await login(s.pollId, ORGANIZER, "organizer", "edit");
-    await call(jsonReq("POST", `/api/polls/${s.pollId}/fix`, { slotId: s.slotIds[0] }, org));
-    await call(jsonReq("POST", `/api/polls/${s.pollId}/announce`, { mention: false, event: { type: "external", channelId: null, location: "Discord" } }, org));
-    const slots = await db().prepare("SELECT id, start_at, end_at FROM slots WHERE poll_id = ? ORDER BY position").bind(s.pollId).all<{ id: string; start_at: number; end_at: number }>();
-    const body = { slots: slots.results.map((x, i) => ({ id: x.id, startAt: i === 0 ? x.start_at + 3600 : x.start_at, endAt: i === 0 ? x.end_at + 3600 : x.end_at, allDay: false })) };
-    const res = await call(jsonReq("PUT", `/api/polls/${s.pollId}/slots`, body, org));
-    expect(res.status).toBe(200);
-    const patch = calls.find((c) => c.method === "PATCH" && c.path.endsWith("/scheduled-events/700000000000000010"));
-    expect(patch).toBeTruthy();
-    expect((patch!.body as { scheduled_start_time: string }).scheduled_start_time).toBe(new Date((slots.results[0]!.start_at + 3600) * 1000).toISOString());
+    const rows = (await db().prepare("SELECT id, start_at, end_at, all_day FROM slots WHERE poll_id = ? ORDER BY position").bind(s.pollId).all<{ id: string; start_at: number; end_at: number | null; all_day: number }>()).results;
+    const keep = rows.map((r) => ({ id: r.id, startAt: r.start_at, endAt: r.end_at, allDay: r.all_day === 1 }));
+    const put = (slots: object[]) => call(jsonReq("PUT", `/api/polls/${s.pollId}/slots`, { slots }, org));
+    // 日時を変える
+    const moved = await put(keep.map((k, i) => (i === 0 ? { ...k, startAt: k.startAt + 3600, endAt: k.endAt === null ? null : k.endAt + 3600 } : k)));
+    expect(moved.status).toBe(409);
+    expect(((await moved.json()) as { error: { code: string } }).error.code).toBe("slots_locked");
+    // 削除する
+    expect((await put(keep.slice(1))).status).toBe(409);
+    expect((await db().prepare("SELECT COUNT(*) AS n FROM slots WHERE poll_id = ?").bind(s.pollId).first<{ n: number }>())!.n).toBe(rows.length);
+    // 追加はできる
+    const now = Math.floor(Date.now() / 1000);
+    expect((await put([...keep, { id: null, startAt: now + 30 * 86400, endAt: null, allDay: true }])).status).toBe(200);
+    expect((await db().prepare("SELECT COUNT(*) AS n FROM slots WHERE poll_id = ?").bind(s.pollId).first<{ n: number }>())!.n).toBe(rows.length + 1);
   });
 
   it("確定後にひとことだけ保存しても、回答が残っていれば回答済みのまま", async () => {
@@ -814,13 +819,16 @@ describe("3 回目のレビューの修正", () => {
     const s = await seedPoll();
     const org = await login(s.pollId, ORGANIZER, "organizer", "edit");
     const now = Math.floor(Date.now() / 1000);
+    // 公開後は、すでにある候補を残したまま足す
+    const existing = (await db().prepare("SELECT id, start_at, end_at, all_day FROM slots WHERE poll_id = ?").bind(s.pollId).all<{ id: string; start_at: number; end_at: number | null; all_day: number }>()).results;
+    const keep = existing.map((r) => ({ id: r.id, startAt: r.start_at, endAt: r.end_at, allDay: r.all_day === 1 }));
     const put = (slots: object[]) => call(jsonReq("PUT", `/api/polls/${s.pollId}/slots`, { slots }, org));
-    const res = await put([{ id: null, startAt: now + 200 * 86400, endAt: null, allDay: true }]);
+    const res = await put([...keep, { id: null, startAt: now + 200 * 86400, endAt: null, allDay: true }]);
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: { message: string } }).error.message).toContain("半年後まで");
-    expect((await put([{ id: null, startAt: now + 180 * 86400, endAt: null, allDay: true }])).status).toBe(200);
+    expect((await put([...keep, { id: null, startAt: now + 180 * 86400, endAt: null, allDay: true }])).status).toBe(200);
     // すでにある候補は、半年より先でも保存し直せる（以前に作った調整のため）
-    await db().prepare("UPDATE slots SET start_at = ? WHERE id = ?").bind(now + 300 * 86400, s.slotIds[0]).run();
+    await db().prepare("UPDATE slots SET start_at = ?, end_at = ? WHERE id = ?").bind(now + 300 * 86400, now + 300 * 86400 + 7200, s.slotIds[0]).run();
     const rows = (await db().prepare("SELECT id, start_at, end_at, all_day FROM slots WHERE poll_id = ?").bind(s.pollId).all<{ id: string; start_at: number; end_at: number | null; all_day: number }>()).results;
     expect((await put(rows.map((r) => ({ id: r.id, startAt: r.start_at, endAt: r.end_at, allDay: r.all_day === 1 })))).status).toBe(200);
   });
@@ -1104,7 +1112,9 @@ describe("サーバーの最近使った時間帯（§6.3.1）", () => {
     mockDiscord(() => ({}));
     const s = await seedPoll();
     const org = await login(s.pollId, ORGANIZER, "organizer", "edit");
-    expect((await call(jsonReq("PUT", `/api/polls/${s.pollId}/slots`, { slots: [newSlot(19, 21)] }, org))).status).toBe(200);
+    // 公開後は、すでにある候補を残したまま足す
+    const keep = (await db().prepare("SELECT id, start_at, end_at, all_day FROM slots WHERE poll_id = ?").bind(s.pollId).all<{ id: string; start_at: number; end_at: number | null; all_day: number }>()).results.map((r) => ({ id: r.id, startAt: r.start_at, endAt: r.end_at, allDay: r.all_day === 1 }));
+    expect((await call(jsonReq("PUT", `/api/polls/${s.pollId}/slots`, { slots: [...keep, newSlot(19, 21)] }, org))).status).toBe(200);
     const alice = await login(s.pollId, ALICE, "participant", "answer");
     expect(await recent(s.pollId, alice)).toEqual([]);
   });
