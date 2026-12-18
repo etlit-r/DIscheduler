@@ -29,16 +29,75 @@ export async function answerPage(pollId: string): Promise<void> {
   // 描き直しても、押したボタンのフォーカスと、開いた［みんなの回答］を保つ（画面全体を作り直すため）
   let focusKey: string | null = null;
   let whoOpen = false;
+  // 未回答の候補があるまま保存しようとして止めたら、未回答の行を目立たせる
+  let showMissing = false;
+  // 保存して完了画面へ移るときは、離れる確認を出さない
+  let leaving = false;
+  /** 保存に失敗したときのエラー。下に固定した［保存する］を押した人が気づけるよう、ボタンのすぐ上に出す */
+  let saveError: HTMLElement | null = null;
+
+  /**
+   * 読み込み直したあと、手元の選択のうち、ない候補・選択肢を選んでいたものを外す。
+   * 公開後は候補日時も選択肢も消えないので、ふつうは何も外さない（念のため。残すと保存が「見つかりません」で失敗するため）
+   */
+  const pruneDraft = (): void => {
+    const choiceIds = new Set(data.choices.map((c) => c.id));
+    const slotIds = new Set(data.slots.map((s) => s.id));
+    for (const [slotId, choiceId] of [...draft]) if (!slotIds.has(slotId) || !choiceIds.has(choiceId)) draft.delete(slotId);
+  };
+
+  /** 保存済みの自分の回答とひとことで、手元の入力を作り直す（入力していないときの読み直しで、ほかの端末で保存した内容などに合わせる） */
+  const resetDraft = () => {
+    draft.clear();
+    for (const a of data.answers) if (a.userId === data.me.userId) draft.set(a.slotId, a.choiceId);
+    comment = data.me.comment ?? "";
+  };
+
+  /** 保存していない変更があるか（選んだ回答かひとことが、保存済みの内容と違う） */
+  const isDirty = () => {
+    const mine = new Map<string, string>();
+    for (const a of data.answers) if (a.userId === data.me.userId) mine.set(a.slotId, a.choiceId);
+    if (mine.size !== draft.size) return true;
+    for (const [slotId, choiceId] of draft) if (mine.get(slotId) !== choiceId) return true;
+    return comment.trim() !== (data.me.comment ?? "").trim();
+  };
 
   const reload = async (msg?: HTMLElement) => {
     try {
+      const dirty = isDirty();
+      const before = new Set(data.slots.map((s) => s.id));
       data = await loadPoll(pollId);
       message = msg ?? null;
+      if (!dirty) {
+        // 入力していなければ、保存済みの内容に合わせる
+        resetDraft();
+      } else {
+        pruneDraft();
+        // 入力している間に、主催者が候補日時を追加していたら知らせる（別のタブから戻ったときの読み直しなど）。入力はそのまま残す
+        const added = data.slots.filter((s) => !before.has(s.id)).length;
+        if (added) {
+          showMissing = true;
+          message = notice("warn", tr(`主催者が候補日時を ${added} 件追加しました。入力した回答は残しています。色の付いた行も選んでから［保存する］を押してください。`, `The organizer added ${added} date option(s). Your answers were kept. Also choose the highlighted rows, then press [Save].`));
+        }
+      }
       draw();
     } catch (e) {
+      // 入力中の内容があるときは、エラー画面に切り替えず（入力が消えるため）、画面の中に知らせる
+      if (isDirty()) {
+        message = notice("error", errorText(e, "answer", tr("最新の回答を読み込めませんでした。", "Couldn't load the latest answers.")));
+        draw();
+        return;
+      }
       showError(e, "answer");
     }
   };
+
+  // 保存しないまま離れようとしたら確かめる
+  window.addEventListener("beforeunload", (e) => {
+    if (leaving || !isDirty()) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
 
   // パソコンの幅で、右に Google カレンダーを表示できるようにする（押すまでは何も表示しない。ui/gcal.ts）
   const gcal = mountGcalPanel(data.slots.length ? Math.min(...data.slots.map((s) => s.startAt)) : null);
@@ -99,6 +158,7 @@ export async function answerPage(pollId: string): Promise<void> {
               disabled: !editable,
               onClick: () => {
                 draft.set(s.id, c.id);
+                if (showMissing && d.slots.every((x) => draft.has(x.id))) showMissing = false;
                 focusKey = `${s.id}:${c.id}`;
                 draw();
               },
@@ -111,7 +171,7 @@ export async function answerPage(pollId: string): Promise<void> {
       day!.appendChild(
         h(
           "li",
-          { class: `answer-row${isFixed ? " is-fixed" : ""}` },
+          { class: `answer-row${isFixed ? " is-fixed" : ""}${showMissing && editable && !draft.has(s.id) ? " is-missing" : ""}` },
           h(
             "div",
             { class: "answer-when" },
@@ -145,8 +205,15 @@ export async function answerPage(pollId: string): Promise<void> {
       value: comment,
       disabled: !editable,
       autocomplete: "off",
-      onInput: () => (comment = commentInput.value),
+      onInput: () => {
+        comment = commentInput.value;
+        // 入力のたびに描き直さず、未保存の知らせだけを切り替える
+        dirtyNote.hidden = !isDirty();
+      },
     });
+    // 選んだだけでは保存されないことを、保存ボタンのそばで知らせる
+    const dirtyNote = h("p", { class: "dirty-note small", role: "status" }, tr("未保存の変更があります。［保存する］を押すと回答が保存されます。", "You have unsaved changes. Press [Save] to save your answers."));
+    dirtyNote.hidden = !editable || !isDirty();
     const saveBtn = h("button", { type: "submit", class: "btn btn-primary", disabled: !editable }, tr("保存する", "Save"));
     const form = h(
       "form",
@@ -154,20 +221,30 @@ export async function answerPage(pollId: string): Promise<void> {
         class: "answer-form",
         onSubmit: async (e) => {
           e.preventDefault();
+          // 選んでいない候補があれば、そのまま保存してよいか確かめる（選び忘れのまま「保存しました」にならないように）
+          const missing = d.slots.filter((s) => !draft.has(s.id)).length;
+          if (missing && !confirm(tr(`${missing} 件の候補がまだ未回答です。このまま保存しますか？\n（未回答の候補は、集計で「未回答」として数えられます）`, `${missing} date option(s) still have no answer. Save anyway?\n(They will be counted as "No answer" in the results.)`))) {
+            showMissing = true;
+            draw();
+            document.querySelector(".answer-row.is-missing")?.scrollIntoView({ block: "center" });
+            return;
+          }
           saveBtn.disabled = true;
+          saveError = null;
           try {
             await request("PUT", `/api/polls/${pollId}/answers/me`, {
-              choicesVersion: d.poll.choicesVersion,
               answers: [...draft].map(([slotId, choiceId]) => ({ slotId, choiceId })),
               comment: comment.trim() ? comment.trim() : null,
             });
             // 回答の完了画面へ移る（広告の枠はこの画面にだけ出す。§6.4, §6.10.1）。
             // 調整の ID は # の後ろに置き、サーバーのログにも広告の枠にも送らない
             // 完了画面も画面の言語のページへ（英語版は /en/answered。§6.12）
+            leaving = true;
             location.assign(`${staticHref("/answered", "/en/answered")}#p=${pollId}`);
           } catch (err) {
-            message = notice("error", errorText(err, "answer", tr("保存できませんでした。", "Couldn't save.")));
             saveBtn.disabled = false;
+            // エラーは［保存する］のすぐ上に出す（画面の上に出しても、下のボタンを押した人には見えないため）
+            saveError = notice("error", errorText(err, "answer", tr("保存できませんでした。", "Couldn't save.")));
             draw();
           }
         },
@@ -199,7 +276,15 @@ export async function answerPage(pollId: string): Promise<void> {
       list,
       h("div", { class: "field" }, h("label", { for: "comment" }, tr("ひとこと（任意・100 文字まで）", "Comment (optional, up to 100 characters)")), commentInput),
       h("p", { class: "muted small" }, tr("あなたの回答とひとことは、この調整の参加者全員に表示されます。参加者以外には表示されません。", "Your answers and comment are shown to all participants in this poll. They are not shown to anyone else.")),
-      h("div", { class: "row row-end" }, h("a", { class: "btn btn-secondary", href: `/p/${pollId}` }, tr("集計表を見る", "View results")), saveBtn),
+      // 保存ボタンは画面の下に固定する（候補が多いと、スマートフォンでは画面の外に出て気づけないため）
+      h(
+        "div",
+        { class: "sticky-actions answer-actions" },
+        saveError,
+        dirtyNote,
+        showMissing ? h("p", { class: "missing-hint small" }, tr("色の付いた行が未回答です。", "Highlighted rows have no answer yet.")) : null,
+        h("div", { class: "row row-end" }, h("a", { class: "btn btn-secondary", href: `/p/${pollId}` }, tr("集計表を見る", "View results")), saveBtn),
+      ),
     );
 
     render(
@@ -223,31 +308,6 @@ export async function answerPage(pollId: string): Promise<void> {
         ),
         d.poll.description ? h("p", { class: "description" }, d.poll.description) : null,
         statusBanner(d),
-        // 回答したあとに主催者が選択肢を変えていたら知らせる（§6.9.4）
-        // ［確認しました］を押すまで表示する（ひとことだけの保存などでは消さない）
-        d.me.needsChoicesAck && d.poll.choicesChangedAt
-          ? notice(
-              "warn",
-              tr(`回答のあとで、主催者が選択肢を変更しました（${dateTimeText(d.poll.choicesChangedAt, tz)}）。あなたの回答の意味が変わっていないか確認してください。 `, `The organizer changed the answer choices after you answered (${dateTimeText(d.poll.choicesChangedAt, tz)}). Please check that your answers still mean what you intended. `),
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: "btn btn-secondary btn-small",
-                  onClick: async () => {
-                    try {
-                      await request("POST", `/api/polls/${pollId}/choices-ack`, {});
-                      await reload();
-                    } catch (e) {
-                      message = notice("error", errorText(e, "answer", tr("保存できませんでした。", "Couldn't save.")));
-                      draw();
-                    }
-                  },
-                },
-                tr("確認しました", "Checked"),
-              ),
-            )
-          : null,
         message,
         form,
         // 誰がどう答えたかは、行ごとではなく、いちばん下にまとめた表で見る（畳んでおく）

@@ -144,7 +144,7 @@ describe("画面で起きた、利用者には直せないエラーの知らせ�
     expect((await call(jsonReq("POST", `/api/polls/${s.pollId}/client-errors`, report, { ...alice, origin: "https://evil.example" }))).status).toBe(403);
     expect((await call(jsonReq("POST", `/api/polls/${s.pollId}/client-errors`, report, { ...alice, origin: null }))).status).toBe(403);
     expect((await call(jsonReq("POST", `/api/polls/${s.pollId}/client-errors`, report, { ...alice, contentType: "text/plain" }))).status).toBe(415);
-    expect((await call(jsonReq("POST", `/api/polls/${s.pollId}/choices-ack`, {}, { cookie: alice.cookie }))).status).toBe(403);
+    expect((await call(jsonReq("PUT", `/api/polls/${s.pollId}/answers/me`, { choicesVersion: 1, answers: [], comment: null }, { cookie: alice.cookie }))).status).toBe(403);
     expect((await rows()).length).toBe(0);
   });
 

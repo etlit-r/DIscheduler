@@ -1,6 +1,6 @@
 // S2: 調整の作成・編集（主催者。docs/design.md §6.3, §6.9）
 import { ApiError, apiError, loadPoll, request, type PollData } from "../lib/api";
-import { browserTimeZone, choiceMark, dateTimeText, rememberDonation, showError, slotText, statusBanner, syncPanel, timeZoneSelect, errorText, toast } from "../ui/common";
+import { browserTimeZone, choiceMark, confirmEveryone, mentionsEveryone, dateTimeText, rememberDonation, showError, slotText, statusBanner, syncPanel, timeZoneSelect, errorText, toast } from "../ui/common";
 import { h, notice, render, setTitle } from "../lib/dom";
 import {
   CHOICE_COLORS,
@@ -78,7 +78,8 @@ export async function editPage(pollId: string): Promise<void> {
   let slotsChanged = false;
   let choices: ChoiceDraft[] = d.choices.map((c) => ({ ...c }));
   let choicesChanged = false;
-  const reassign = new Map<string, string>();
+  /** 手元の選択肢を読み込んだときの選択肢の版。保存前の変更を残したまま読み込み直しても、この版で保存する（ほかの画面での変更を上書きしないように） */
+  let choicesBaseVersion = d.poll.choicesVersion;
   let choiceEditorOpen = false;
   const today = epochToZoned(d.now, tz);
   // 候補に追加できるのは、今日から半年後の同じ日まで（その月にない日なら月末。§6.3）。この日より後はカレンダーで選べない
@@ -109,9 +110,34 @@ export async function editPage(pollId: string): Promise<void> {
   /** 操作に失敗したときのエラー。画面の上に出しても気づきにくいので、下の［変更を保存］などのボタンの列のすぐ上に出す */
   let bottomError: HTMLElement | null = null;
 
+  /** 公開・削除で画面を移るときは、離れる確認を出さない */
+  let leaving = false;
+  /**
+   * 保存していない変更があるか（保存した内容と画面の入力が違う。選んだだけで候補に追加していない日付も含める）。
+   * 参加者の追加・外す、決め方の変更はその場で保存されるので含めない
+   */
+  const isDirty = (): boolean => {
+    if (slotsChanged || choicesChanged || tzChanged || selectedDates.size > 0) return true;
+    if (title.trim() !== (d.poll.title ?? "")) return true;
+    // 説明は、サーバーで前後の空白を取ってから保存する
+    if (description.trim() !== (d.poll.description ?? "")) return true;
+    if (joinPolicy !== d.poll.joinPolicy || remindDayOffset !== d.poll.remindDayOffset || remindHour !== d.poll.remindHour || mentionEveryone !== d.poll.mentionEveryone) return true;
+    if (deadlineLocal) {
+      const ep = fromLocalInput(deadlineLocal, tz);
+      if (ep !== null && (d.poll.deadlineAt === null || Math.floor(ep / 60) !== Math.floor(d.poll.deadlineAt / 60))) return true;
+    }
+    return false;
+  };
+  // 保存しないままタブを閉じたり、［集計画面へ］などでほかの画面へ移ろうとしたら確かめる
+  window.addEventListener("beforeunload", (e) => {
+    if (leaving || !isDirty()) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
+
   const isDraft = d.poll.status === "draft";
-  const choicesLocked = d.poll.status === "closed" || d.poll.status === "fixed";
-  const answerCount = (choiceId: string) => d.answers.filter((a) => a.choiceId === choiceId).length;
+  // 選択肢は公開するまでに決める。公開して参加者に見えるようになったら変えられない（回答の意味が途中で変わらないように。§6.9.4）
+  const choicesLocked = !isDraft;
 
   /** 予定のリマインドの日時（§5.7）。確定した日時ごとに、その日か前日の決めた時刻にチャンネルへ知らせる */
   function reminderSection(): HTMLElement {
@@ -135,16 +161,24 @@ export async function editPage(pollId: string): Promise<void> {
         h("strong", {}, tr("※予定が始まったあとになる日時には投稿しません", "No reminder is posted if this time would be after the event starts")),
         tr("（例: 当日 17:00 にすると、17:00 より前に始まる予定には投稿しません）。", " (e.g. with 17:00 on the day, events that start before 17:00 get no reminder)."),
       ),
+      // チャンネルのメンバーで決めた調整では、リマインドも @everyone で投稿することを書いておく（リマインドは自動で投稿され、その時に確かめられないため）
+      mentionsEveryone(d, mentionEveryone)
+        ? h("p", { class: "small warn-text" }, tr("リマインドは @everyone にメンションして投稿します（このチャンネルを見られる全員に通知が届きます）。", "Reminders mention @everyone (everyone who can see this channel is notified)."))
+        : null,
     );
   }
 
+  /**
+   * 読み込み直す。まだ保存していない候補・選択肢の変更は残す（参加者の追加・外す、再通知などのあとに、入力した候補が消えないように）。
+   * 保存したあとは変更済みの印が消えているので、保存した内容で描き直す
+   */
   async function reloadAll(msg?: HTMLElement) {
     d = await loadPoll(pollId);
-    slots = d.slots.map((s) => ({ ...s }));
-    choices = d.choices.map((c) => ({ ...c }));
-    slotsChanged = false;
-    choicesChanged = false;
-    reassign.clear();
+    if (!slotsChanged) slots = d.slots.map((s) => ({ ...s }));
+    if (!choicesChanged) {
+      choices = d.choices.map((c) => ({ ...c }));
+      choicesBaseVersion = d.poll.choicesVersion;
+    }
     message = msg ?? null;
     draw();
   }
@@ -171,9 +205,8 @@ export async function editPage(pollId: string): Promise<void> {
     }
     if (choicesChanged) {
       await request("PUT", `/api/polls/${pollId}/choices`, {
-        choicesVersion: d.poll.choicesVersion,
+        choicesVersion: choicesBaseVersion,
         choices,
-        reassign: [...reassign].map(([from, to]) => ({ from, to })),
       });
       choicesChanged = false;
     }
@@ -234,7 +267,9 @@ export async function editPage(pollId: string): Promise<void> {
    * 再通知を投稿する。投稿できなければエラーの文言を返す（ボタンの近くに出すため）。
    * 投稿できたら画面を読み込み直して知らせる（読み込み直しの失敗は、run が画面の上に出す）
    */
-  async function renotify(onPosted?: () => void): Promise<string | null> {
+  async function renotify(onPosted?: () => void): Promise<string | null | false> {
+    // @everyone にメンションするときは、投稿する前に必ず確かめる。やめたら false
+    if (mentionsEveryone(d) && !(await confirmEveryone(tr("募集メッセージへの返信で、@everyone にメンションして知らせ直します。", "The poll will be re-announced in a reply to the poll message, mentioning @everyone.")))) return false;
     try {
       await request("POST", `/api/polls/${pollId}/renotify`, {});
     } catch (e) {
@@ -266,7 +301,11 @@ export async function editPage(pollId: string): Promise<void> {
             later.disabled = true;
             // 投稿できたら閉じてから読み込み直す（読み込み直しに失敗しても、閉じたポップアップに出さないように）
             const error = await renotify(() => dialog.close());
-            if (error) {
+            if (error === false) {
+              send.disabled = false;
+              later.disabled = false;
+              send.focus();
+            } else if (error) {
               send.disabled = false;
               later.disabled = false;
               status.textContent = error;
@@ -307,7 +346,8 @@ export async function editPage(pollId: string): Promise<void> {
           run(async () => {
             btn.disabled = true;
             const error = await renotify();
-            if (error) {
+            if (error === false) btn.disabled = false;
+            else if (error) {
               btn.disabled = false;
               status.textContent = ` ${error}`;
             }
@@ -395,6 +435,19 @@ export async function editPage(pollId: string): Promise<void> {
       h("span", { class: "narrow-only" }, tr("日付をタップして選びます（複数可）。", "Tap dates to select them (you can select more than one).")),
       h("span", { class: "wide-only" }, tr("日付をタップして選びます（複数可。パソコンでは Shift キーを押しながらクリックすると範囲で選べます）。", "Tap dates to select them (you can select more than one. On a computer, Shift-click to select a range).")),
     ];
+  }
+
+  /** 公開後に候補を追加して保存するときは、あとから消せないことを確かめる。やめるなら false */
+  function confirmNewSlots(): boolean {
+    if (isDraft || !slotsChanged) return true;
+    const added = slots.filter((s) => s.id === null);
+    if (!added.length) return true;
+    return confirm(
+      tr(
+        `次の ${added.length} 件の候補日時を追加します。公開後は、追加した候補をあとから変更・削除できません。よろしいですか？\n\n${added.map((s) => `・${formatSlot(s, tz)}`).join("\n")}`,
+        `Add these ${added.length} date option(s)? After publishing, added options can't be changed or deleted later.\n\n${added.map((s) => `- ${formatSlot(s, tz)}`).join("\n")}`,
+      ),
+    );
   }
 
   /** 選んだ日付を候補に追加しないまま保存しようとしたら確かめる。追加しに戻るなら false */
@@ -529,17 +582,15 @@ export async function editPage(pollId: string): Promise<void> {
     const preset = (label: string, s: string, e: string) =>
       h("button", { type: "button", class: "btn btn-small btn-raised", onClick: () => { startTime = s; endTime = e; allDay = false; draw(); } }, label);
     const list = h("ul", { class: "slot-list" });
-    const fixedIds = new Set(d.slots.filter((x) => x.fixedAt !== null).map((x) => x.id));
     for (const s of slots) {
-      const hasAnswers = s.id !== null && d.answers.some((a) => a.slotId === s.id);
-      // 確定した候補（保存済みで id が一致するもの）は削除できないので、× を出さない
-      const isFixed = s.id !== null && fixedIds.has(s.id);
+      // 公開後は、保存済みの候補は変更・削除できない（追加だけできる。§6.3）。まだ保存していない追加分だけ × で外せる
+      const locked = !isDraft && s.id !== null;
       list.appendChild(
         h(
           "li",
           {},
-          h("span", {}, slotText(s, tz, tz).main),
-          isFixed
+          h("span", {}, slotText(s, tz, tz).main, !isDraft && s.id === null ? h("span", { class: "muted small" }, tr("（未保存）", " (not saved)")) : null),
+          locked
             ? null
             : h(
                 "button",
@@ -548,7 +599,6 @@ export async function editPage(pollId: string): Promise<void> {
                   class: "btn btn-secondary btn-small",
                   aria: { label: tr(`${formatSlot(s, tz)} を削除`, `Delete ${formatSlot(s, tz)}`) },
                   onClick: () => {
-                    if (hasAnswers && !confirm(tr("この候補には回答があります。削除すると回答も消えます。よろしいですか？", "This date option has answers. Deleting it also deletes those answers. Continue?"))) return;
                     slots = slots.filter((x) => x !== s);
                     slotsChanged = true;
                     draw();
@@ -591,6 +641,13 @@ export async function editPage(pollId: string): Promise<void> {
       ),
       h("h2", { class: "card-title" }, tr(`③ 候補一覧（${slots.length} 件）`, `3. Date options (${slots.length})`)),
       slots.length ? list : h("p", { class: "muted" }, tr("まだ候補がありません。", "No date options yet.")),
+      h(
+        "p",
+        { class: "muted small" },
+        isDraft
+          ? tr("公開すると、すでにある候補日時は変更・削除できなくなります（追加はできます）。", "After publishing, existing date options can't be changed or deleted (you can still add new ones).")
+          : tr("公開後は、候補日時を追加することだけできます。すでにある候補は変更・削除できません（回答の意味が途中で変わらないようにするため）。", "After publishing, you can only add date options. Existing ones can't be changed or deleted (so that answers keep their meaning)."),
+      ),
     );
   }
 
@@ -603,8 +660,9 @@ export async function editPage(pollId: string): Promise<void> {
         h("h2", { class: "card-title" }, tr("④ 回答の選択肢", "4. Answer choices")),
         summary,
         choicesLocked
-          ? h("p", { class: "muted small" }, tr("締切後・確定後は選択肢を変更できません。", "You can't change the answer choices after the deadline or after a date is confirmed."))
+          ? h("p", { class: "muted small" }, tr("公開後は選択肢を変更できません（回答の意味が途中で変わらないようにするため）。", "You can't change the answer choices after publishing (so that answers keep their meaning)."))
           : h("button", { type: "button", class: "btn btn-secondary btn-small", onClick: () => { choiceEditorOpen = true; draw(); } }, tr("変更", "Change")),
+        choicesLocked ? null : lockNote(),
       );
     }
     const tplSel = h(
@@ -614,7 +672,7 @@ export async function editPage(pollId: string): Promise<void> {
         onChange: () => {
           const t = choiceTemplates(LANG).find((x) => x.id === tplSel.value);
           if (!t) return;
-          // いまの選択肢の ID を並び順で引き継ぐ（回答をそのまま残し、余った古い選択肢には移し先を選べるようにする）
+          // いまの選択肢の ID を並び順で引き継ぐ
           const keep = choices.map((c) => c.id);
           choices = t.choices.map((c, i) => ({ ...c, id: keep[i] ?? null }));
           choicesChanged = true;
@@ -670,18 +728,6 @@ export async function editPage(pollId: string): Promise<void> {
         ),
       );
     });
-    // 回答がある選択肢を消すときの移し先（§6.9.4）
-    const keptIds = new Set(choices.filter((c) => c.id).map((c) => c.id!));
-    const removedWithAnswers = d.choices.filter((c) => !keptIds.has(c.id) && answerCount(c.id) > 0);
-    const reassignFields = removedWithAnswers.map((rc) => {
-      const sel = h(
-        "select",
-        { onChange: () => { if (sel.value) reassign.set(rc.id, sel.value); else reassign.delete(rc.id); choicesChanged = true; } },
-        h("option", { value: "" }, tr("移し先を選ぶ", "Choose where to move")),
-        ...choices.filter((c) => c.id).map((c) => h("option", { value: c.id!, selected: reassign.get(rc.id) === c.id }, `${c.symbol} ${c.label}`)),
-      );
-      return h("div", { class: "field-inline" }, h("span", {}, tr(`「${rc.symbol} ${rc.label}」を選んだ回答（${answerCount(rc.id)} 件）の移し先: `, `Move the answers that chose "${rc.symbol} ${rc.label}" (${answerCount(rc.id)}) to: `)), sel);
-    });
     return h(
       "section",
       { class: "card" },
@@ -695,9 +741,15 @@ export async function editPage(pollId: string): Promise<void> {
         disabled: choices.length >= LIMITS.choicesMax,
         onClick: () => { choices.push({ id: null, symbol: tr("？", "?"), label: tr(`選択肢${choices.length + 1}`, `Choice ${choices.length + 1}`), kind: "maybe", score: DEFAULT_SCORE.maybe, color: "gray" }); choicesChanged = true; draw(); },
       }, tr(`＋ 選択肢を追加（最大 ${LIMITS.choicesMax} 個）`, `+ Add a choice (up to ${LIMITS.choicesMax})`)),
-      ...reassignFields,
       h("p", {}, tr("プレビュー: ", "Preview: "), ...choices.map((c) => h("span", { class: `choice-btn choice-${c.color} is-preview` }, c.symbol, " ", c.label))),
+      lockNote(),
     );
+  }
+
+  /** 下書きのうちに、公開すると選択肢を変えられなくなることを伝える */
+  function lockNote(): HTMLElement {
+    // 選択肢を変えるのはふつうの操作ではないので、目立たせず、ほかの説明と同じ灰色で書く
+    return h("p", { class: "muted small" }, tr("公開すると、選択肢は変更できなくなります。公開する前に決めてください。", "After publishing, the answer choices can't be changed. Decide them before publishing."));
   }
 
   function participantSection(): HTMLElement {
@@ -777,7 +829,7 @@ export async function editPage(pollId: string): Promise<void> {
         "fieldset",
         {},
         h("legend", {}, tr("決め方", "How to choose"), isDraft ? "" : tr("（公開後は変更できません）", " (can't be changed after publishing)")),
-        h("div", { class: "field-inline field-check" }, modeAuto, h("label", { for: "mode-auto" }, tr("自動（チャンネルのメンバー・ロールのメンバー）", "Automatic (channel members or role members)"))),
+        h("div", { class: "field-inline field-check" }, modeAuto, h("label", { for: "mode-auto" }, tr("自動（ロールのメンバー。ロールなしならチャンネルを見られる全員）", "Automatic (role members, or everyone who can see the channel without a role)"))),
         h("div", { class: "field-inline field-check" }, modeManual, h("label", { for: "mode-manual" }, tr("手動で選ぶ", "Choose manually"))),
         h("div", { class: "field-inline" }, h("label", { for: "role" }, tr("ロール", "Role")), roleSel),
         roleHint(),
@@ -819,7 +871,12 @@ export async function editPage(pollId: string): Promise<void> {
    * 公開時のお知らせと予定のリマインドは、ロールがあればそのロールに、手動なら参加者 1 人ずつに、どちらでもなければ @everyone にメンションするため（§5.5、§5.7）
    */
   function roleHint(): HTMLElement | null {
-    if (!isDraft) return null;
+    if (!isDraft) {
+      // 公開後は決め方を変えられないので、いまの参加者の決め方とメンションの相手だけを書く
+      return d.poll.targetType === "channel"
+        ? h("p", { class: "muted small" }, tr("参加者は、このチャンネルを見られるメンバー全員（Bot を除く）です。お知らせは @everyone にメンションして投稿します。", "The participants are all members who can see this channel (excluding bots). Announcements mention @everyone."))
+        : null;
+    }
     if (d.poll.targetType === "role") {
       return h("p", { class: "muted small" }, tr("公開したときと予定のリマインドで、このロールにメンションして知らせます。", "This role is mentioned when the poll is published and in event reminders."));
     }
@@ -833,10 +890,31 @@ export async function editPage(pollId: string): Promise<void> {
         ),
       );
     }
+    // ロールが「なし（このチャンネルのメンバー）」のとき。誰が参加者になり、誰に通知が届くかをはっきり書く
     return notice(
-      "info",
-      h("strong", {}, tr("参加者は「自動」でロールを選んで決めるのがおすすめです。", "We recommend choosing participants with \"Automatic\" and a role.")),
-      tr(" 公開したときと予定のリマインドで、そのロールのメンバーにだけ通知が届きます。ロールを選ばないと、@everyone でチャンネルの全員に通知します。", " Then only that role's members are notified when the poll is published and in event reminders. Without a role, everyone in the channel is notified with @everyone."),
+      "warn",
+      h(
+        "p",
+        {},
+        h("strong", {}, tr(`いまは、このチャンネルを見られるメンバー全員（Bot を除く ${d.participants.length} 名）が参加者です。`, `Right now, all ${d.participants.length} members who can see this channel (excluding bots) are participants.`)),
+        tr(
+          " ロールを「なし（このチャンネルのメンバー）」にすると、チャンネルを見られる人がそのまま参加者になります。",
+          " With the role set to \"None (members of this channel)\", everyone who can see the channel becomes a participant.",
+        ),
+      ),
+      h(
+        "p",
+        {},
+        tr(
+          "公開したとき・調整の再通知・確定のお知らせ・予定のリマインドは、@everyone にメンションしてチャンネルの全員に通知します（公開や再通知の前には確認を出します）。",
+          "When the poll is published, re-announced, when dates are announced and in event reminders, @everyone is mentioned and everyone in the channel is notified (you'll be asked to confirm before publishing or re-announcing).",
+        ),
+      ),
+      h(
+        "p",
+        {},
+        h("strong", {}, tr("通知する相手を絞るには、上の「ロール」でロールを選ぶか、「手動で選ぶ」にしてください。", "To notify fewer people, choose a role above, or \"Choose manually\".")),
+      ),
     );
   }
 
@@ -860,15 +938,11 @@ export async function editPage(pollId: string): Promise<void> {
     /** 公開に足りない項目（例: 「タイトルを入力してください。」） */
     const missingText = () => {
       const items = [!title.trim() ? tr("タイトル", "Title") : null, slots.length === 0 ? tr("候補日時", "Date options") : null].filter((x): x is string => x !== null);
-      return items.length ? tr(`${items.join("と")}を入力してください。`, `Enter ${items.join(" and ").toLowerCase()}.`) : "";
+      return items.length ? tr(`公開するには、${items.join("と")}を入力してください。`, `To publish, enter ${items.join(" and ").toLowerCase()}.`) : "";
     };
-    const missingHint = h("p", { class: "missing-hint small right", aria: { live: "polite" } }, missingText());
-    const publishHint = h(
-      "div",
-      { hidden: !isDraft || canPublish() },
-      missingHint,
-      h("p", { class: "muted small right" }, tr("公開するには、タイトルと候補日時（1 件以上）が必要です。", "To publish, you need a title and at least one date option.")),
-    );
+    // 公開ボタンが押せない理由は、下に固定したボタンの列の中（ボタンのすぐ上）に出す（ページの末尾に出しても、ボタンを見ている人は気づけないため）
+    const missingHint = h("p", { id: "publish-missing", class: "missing-hint small right", aria: { live: "polite" } }, missingText());
+    const publishHint = h("div", { class: "publish-hint", hidden: !isDraft || canPublish() }, missingHint);
     const updatePublishHint = () => {
       publishHint.hidden = !isDraft || canPublish();
       missingHint.textContent = missingText();
@@ -893,6 +967,7 @@ export async function editPage(pollId: string): Promise<void> {
       class: isDraft ? "btn btn-secondary" : "btn btn-primary",
       onClick: () => run(async () => {
         if (!confirmPendingDates()) return;
+        if (!confirmNewSlots()) return;
         // 公開後に「参加者以外が［回答する］を押したとき」を変えたら、チャンネルに知らせ直すよう案内する（§5.3）
         const joinPolicyChanged = !isDraft && joinPolicy !== d.poll.joinPolicy;
         const warnings = await save();
@@ -914,10 +989,26 @@ export async function editPage(pollId: string): Promise<void> {
           type: "button",
           class: "btn btn-primary",
           disabled: !canPublish(),
+          aria: { describedby: "publish-missing" },
           onClick: () => run(async () => {
             if (!confirmPendingDates()) return;
+            // 公開時のお知らせが @everyone にメンションするときは、投稿する前に必ず確かめる
+            if (
+              mentionsEveryone(d, mentionEveryone) &&
+              !(await confirmEveryone(
+                tr("公開すると、募集のお知らせを @everyone にメンションしてチャンネルに投稿します。", "Publishing posts the poll announcement to the channel, mentioning @everyone."),
+                [
+                  tr("調整の再通知・確定のお知らせ・予定のリマインドも @everyone にメンションして投稿します。", "Re-announcements, date announcements and event reminders will also mention @everyone."),
+                  ...(d.poll.targetType === "channel"
+                    ? [tr("通知する相手を絞るには、［キャンセル］を押して、「参加者」でロールを選ぶか「手動で選ぶ」にしてください。", "To notify fewer people, press [Cancel], then choose a role or \"Choose manually\" under \"Participants\".")]
+                    : []),
+                ],
+                tr("@everyone で公開する", "Publish with @everyone"),
+              ))
+            ) return;
             await save();
             const r = await request<{ redirect: string }>("POST", `/api/polls/${pollId}/publish`, {});
+            leaving = true;
             location.assign(r.redirect);
           }),
         }, tr("公開してチャンネルに投稿", "Publish and post to the channel"))
@@ -953,12 +1044,16 @@ export async function editPage(pollId: string): Promise<void> {
         bottomError,
         h(
           "div",
-          { class: "row row-end sticky-actions" },
-          isDraft ? null : h("a", { class: "btn btn-secondary", href: `/p/${pollId}` }, tr("集計画面へ", "Go to results")),
-          saveBtn,
-          publishBtn,
+          { class: "sticky-actions" },
+          publishHint,
+          h(
+            "div",
+            { class: "row row-end sticky-row" },
+            isDraft ? null : h("a", { class: "btn btn-secondary", href: `/p/${pollId}` }, tr("集計画面へ", "Go to results")),
+            saveBtn,
+            publishBtn,
+          ),
         ),
-        publishHint,
         h(
           "section",
           { class: "card danger-zone" },
@@ -974,10 +1069,12 @@ export async function editPage(pollId: string): Promise<void> {
               // 一覧のセッションがあれば一覧に戻り、そこで削除できたことを知らせる（§6.11）
               if (r.listUrl && /^\/g\/\d{17,20}\/polls$/.test(r.listUrl)) {
                 passDeletedWarnings(warnings);
+                leaving = true;
                 location.assign(`${r.listUrl}?deleted=1`);
                 return;
               }
               // なければ完了画面。再読み込みしても「見つかりません」にならないよう、アドレスも変える
+              leaving = true;
               history.replaceState(null, "", `/p/${pollId}/deleted`);
               deletedPage({ warnings, donationUrl: d.donationUrl });
             }, tr("削除できませんでした。", "Couldn't delete the poll."), (text) => {

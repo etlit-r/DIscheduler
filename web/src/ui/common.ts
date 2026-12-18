@@ -5,6 +5,7 @@ import { donationNote } from "../../../src/shared/text";
 import { DEFAULT_TIMEZONE, formatDateTime, formatSlot, isValidTimeZone, zoneAbbr, type SlotTime } from "../lib/time";
 import { staticHref, tr, LANG } from "../lib/i18n";
 import type { Lang } from "../../../src/shared/i18n";
+import { LIMITS } from "../../../src/shared/model";
 
 const TZ_KEY = "dis.viewerTz";
 
@@ -503,4 +504,45 @@ export function toast(kind: "ok" | "warn", text: string): void {
   // 少しのあいだ出して、薄くしてから消す
   setTimeout(() => el.classList.add("is-hiding"), 2500);
   setTimeout(() => el.remove(), 3000);
+}
+
+/**
+ * この調整のお知らせ（公開時・調整の再通知・確定のお知らせ・予定のリマインド）が @everyone にメンションするか。
+ * サーバーの pollMentionTarget（src/discord/messages.ts）と同じ決まり: ロールで決めた調整はロール、手動の調整は参加者 1 人ずつ、
+ * それ以外（チャンネルのメンバー）は @everyone。手動で参加者が多すぎるときは、主催者が選んだときだけ @everyone
+ */
+export function mentionsEveryone(d: PollData, mentionEveryone: boolean = d.poll.mentionEveryone): boolean {
+  if (d.poll.targetType === "role" && d.poll.targetId) return false;
+  if (d.poll.targetType !== "manual") return true;
+  return d.participants.length > LIMITS.manualMentionMax && mentionEveryone;
+}
+
+/**
+ * @everyone にメンションして投稿する前に、ポップアップ（モーダルのダイアログ）で必ず確かめる。押した答えを返す（Esc で閉じたらキャンセル）。
+ * 続けて Enter を押しただけで投稿しないよう、最初は［キャンセル］を選んでおく
+ */
+export function confirmEveryone(what: string, notes: readonly string[] = [], confirmLabel = tr("@everyone で投稿する", "Post with @everyone")): Promise<boolean> {
+  return new Promise((resolve) => {
+    let answer = false;
+    const dialog = h("dialog", { class: "modal modal-warn", aria: { labelledby: "everyone-title", describedby: "everyone-body" } });
+    const cancel = h("button", { type: "button", class: "btn btn-secondary", onClick: () => dialog.close() }, tr("キャンセル", "Cancel"));
+    const ok = h("button", { type: "button", class: "btn btn-primary", onClick: () => { answer = true; dialog.close(); } }, confirmLabel);
+    dialog.append(
+      h("h2", { id: "everyone-title", class: "modal-title" }, tr("@everyone にメンションします", "This will mention @everyone")),
+      h(
+        "div",
+        { id: "everyone-body" },
+        h("p", {}, what, " ", h("strong", {}, tr("このチャンネルを見られる全員に通知が届きます。", "Everyone who can see this channel will be notified."))),
+        ...notes.map((n) => h("p", { class: "small" }, n)),
+      ),
+      h("div", { class: "row row-end" }, cancel, ok),
+    );
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(answer);
+    });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    cancel.focus();
+  });
 }
