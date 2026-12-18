@@ -85,7 +85,6 @@ export const ChoicesBody = v.strictObject({
     v.minLength(LIMITS.choicesMin, vmsg(`選択肢は ${LIMITS.choicesMin} 個以上にしてください`, `Add at least ${LIMITS.choicesMin} answer choices`)),
     v.maxLength(LIMITS.choicesMax, vmsg(`選択肢は ${LIMITS.choicesMax} 個までです`, `You can add up to ${LIMITS.choicesMax} answer choices`)),
   ),
-  reassign: v.pipe(v.array(v.strictObject({ from: id, to: id })), v.maxLength(LIMITS.choicesMax)),
 });
 
 export const ParticipantsBody = v.strictObject({

@@ -1,5 +1,5 @@
 // S3: 回答入力（各候補の集計つき。docs/design.md §6.4）
-import { ApiError, loadPoll, request, type PollData } from "../lib/api";
+import { loadPoll, request, type PollData } from "../lib/api";
 import { choiceMark, dateTimeText, memberMatrix, mountViewerTzSwitch, timeZoneLabel, rememberDonation, showError, slotText, statusBanner, viewerTimeZone, errorText } from "../ui/common";
 import { h, notice, render, setTitle } from "../lib/dom";
 import { canAnswer, tally } from "../../../src/shared/model";
@@ -37,21 +37,27 @@ export async function answerPage(pollId: string): Promise<void> {
   let saveError: HTMLElement | null = null;
 
   /**
-   * 読み込み直したあと、手元の選択のうち、なくなった候補・選択肢を選んでいたものを外す。外した件数（候補がなくなったものは数えない）を返す。
-   * 外さないと、画面では何も選んでいないように見えるのに、保存すると「見つかりません」で失敗するため
+   * 読み込み直したあと、手元の選択のうち、なくなった候補を選んでいたものを外す（主催者は公開後も候補日時を削除できる）。外した件数を返す。
+   * 選択肢は公開後に変わらないが、念のため、ない選択肢を選んでいたものも外す（保存すると「見つかりません」で失敗するため）
    */
   const pruneDraft = (): number => {
     const choiceIds = new Set(data.choices.map((c) => c.id));
     const slotIds = new Set(data.slots.map((s) => s.id));
-    let cleared = 0;
+    let removed = 0;
     for (const [slotId, choiceId] of [...draft]) {
-      if (!slotIds.has(slotId)) draft.delete(slotId);
-      else if (!choiceIds.has(choiceId)) {
+      if (!slotIds.has(slotId) || !choiceIds.has(choiceId)) {
         draft.delete(slotId);
-        cleared++;
+        removed++;
       }
     }
-    return cleared;
+    return removed;
+  };
+
+  /** 保存済みの自分の回答とひとことで、手元の入力を作り直す（入力していないときの読み直しで、ほかの端末で保存した内容などに合わせる） */
+  const resetDraft = () => {
+    draft.clear();
+    for (const a of data.answers) if (a.userId === data.me.userId) draft.set(a.slotId, a.choiceId);
+    comment = data.me.comment ?? "";
   };
 
   /** 保存していない変更があるか（選んだ回答かひとことが、保存済みの内容と違う） */
@@ -65,24 +71,15 @@ export async function answerPage(pollId: string): Promise<void> {
 
   const reload = async (msg?: HTMLElement) => {
     try {
-      const before = { choicesVersion: data.poll.choicesVersion, slots: data.slots.map((s) => s.id).join(",") };
       const dirty = isDirty();
       data = await loadPoll(pollId);
       message = msg ?? null;
-      // 入力している間に、主催者が選択肢か候補日時を変えていたら、手元の選択を合わせ、知らせる（別のタブから戻ったときの読み直しなど）
-      const cleared = pruneDraft();
-      const changed = before.choicesVersion !== data.poll.choicesVersion || before.slots !== data.slots.map((s) => s.id).join(",");
-      if (cleared) {
-        showMissing = true;
-        message = notice(
-          "warn",
-          tr(
-            `主催者が回答の選択肢か候補日時を変更しました。なくなった選択肢を選んでいた ${cleared} 件の候補を未回答に戻したので、選び直してから［保存する］を押してください。`,
-            `The organizer changed the answer choices or date options. ${cleared} date option(s) used a choice that no longer exists and are now unanswered. Choose again, then press [Save].`,
-          ),
-        );
-      } else if (changed && dirty) {
-        message = notice("warn", tr("主催者が回答の選択肢か候補日時を変更しました。入力した回答は残しています。内容を確かめてから［保存する］を押してください。", "The organizer changed the answer choices or date options. Your answers were kept. Check them, then press [Save]."));
+      if (!dirty) {
+        // 入力していなければ、保存済みの内容に合わせる
+        resetDraft();
+      } else if (pruneDraft()) {
+        // 入力している間に、主催者が候補日時を削除していたら、その分を外して知らせる（別のタブから戻ったときの読み直しなど）
+        message = notice("warn", tr("主催者が候補日時を変更しました。なくなった候補の選択は外し、ほかの入力は残しています。内容を確かめてから［保存する］を押してください。", "The organizer changed the date options. Selections for removed options were cleared and the rest of your input was kept. Check it, then press [Save]."));
       }
       draw();
     } catch (e) {
@@ -95,61 +92,6 @@ export async function answerPage(pollId: string): Promise<void> {
       showError(e, "answer");
     }
   };
-
-  /**
-   * 回答の途中で主催者が選択肢を変えて、保存できなかったとき。ポップアップ（モーダルのダイアログ）で［再読み込み］を出す。
-   * 再読み込みは画面の中で最新の選択肢を読み込み直すだけで、入力した回答・ひとことは残す（なくなった選択肢を選んでいた候補だけ未回答に戻し、目立たせる）
-   */
-  function openChoicesChangedDialog(): void {
-    const dialog = h("dialog", { class: "modal modal-warn", aria: { labelledby: "choices-changed-title" } });
-    const status = h("p", { class: "dialog-error", role: "alert" });
-    status.hidden = true;
-    const later = h("button", { type: "button", class: "btn btn-secondary", onClick: () => dialog.close() }, tr("閉じる", "Close"));
-    const reloadBtn: HTMLButtonElement = h(
-      "button",
-      {
-        type: "button",
-        class: "btn btn-primary",
-        onClick: async () => {
-          reloadBtn.disabled = true;
-          later.disabled = true;
-          try {
-            data = await loadPoll(pollId);
-          } catch (e) {
-            status.textContent = errorText(e, "answer", tr("読み込めませんでした。", "Couldn't load the poll."));
-            status.hidden = false;
-            reloadBtn.disabled = false;
-            later.disabled = false;
-            return;
-          }
-          // なくなった選択肢を選んでいた候補は、未回答に戻す（候補がなくなったものも外す）
-          const cleared = pruneDraft();
-          saveError = null;
-          showMissing = data.slots.some((s) => !draft.has(s.id));
-          message = notice(
-            cleared ? "warn" : "ok",
-            cleared
-              ? tr(`最新の選択肢を読み込みました。なくなった選択肢を選んでいた ${cleared} 件の候補を未回答に戻したので、選び直してから［保存する］を押してください。`, `Loaded the latest answer choices. ${cleared} date option(s) used a choice that no longer exists and are now unanswered. Choose again, then press [Save].`)
-              : tr("最新の選択肢を読み込みました。入力した回答は残しています。内容を確かめて、もう一度［保存する］を押してください。", "Loaded the latest answer choices. Your answers were kept. Check them and press [Save] again."),
-          );
-          dialog.close();
-          draw();
-        },
-      },
-      tr("再読み込み", "Reload"),
-    );
-    dialog.append(
-      h("h2", { id: "choices-changed-title", class: "modal-title" }, tr("回答の選択肢が変更されました", "The answer choices have changed")),
-      h("p", {}, tr("入力している間に、主催者が回答の選択肢を変更したため、保存できませんでした。", "Your answers couldn't be saved because the organizer changed the answer choices while you were answering.")),
-      h("p", {}, tr("［再読み込み］を押すと、最新の選択肢を読み込みます。入力した回答とひとことは残ります（なくなった選択肢を選んでいた候補だけ、選び直しが必要です）。", "Press [Reload] to load the latest choices. Your answers and comment are kept (only date options that used a removed choice need to be chosen again).")),
-      status,
-      h("div", { class: "row row-end" }, later, reloadBtn),
-    );
-    dialog.addEventListener("close", () => dialog.remove());
-    document.body.appendChild(dialog);
-    dialog.showModal();
-    reloadBtn.focus();
-  }
 
   // 保存しないまま離れようとしたら確かめる
   window.addEventListener("beforeunload", (e) => {
@@ -303,11 +245,6 @@ export async function answerPage(pollId: string): Promise<void> {
             location.assign(`${staticHref("/answered", "/en/answered")}#p=${pollId}`);
           } catch (err) {
             saveBtn.disabled = false;
-            // 選択肢が変わっていたら、ポップアップで再読み込みを促す（入力は残したまま読み込み直せるように）
-            if (err instanceof ApiError && err.code === "choices_changed") {
-              openChoicesChangedDialog();
-              return;
-            }
             // エラーは［保存する］のすぐ上に出す（画面の上に出しても、下のボタンを押した人には見えないため）
             saveError = notice("error", errorText(err, "answer", tr("保存できませんでした。", "Couldn't save.")));
             draw();
@@ -373,31 +310,6 @@ export async function answerPage(pollId: string): Promise<void> {
         ),
         d.poll.description ? h("p", { class: "description" }, d.poll.description) : null,
         statusBanner(d),
-        // 回答したあとに主催者が選択肢を変えていたら知らせる（§6.9.4）
-        // ［確認しました］を押すまで表示する（ひとことだけの保存などでは消さない）
-        d.me.needsChoicesAck && d.poll.choicesChangedAt
-          ? notice(
-              "warn",
-              tr(`回答のあとで、主催者が選択肢を変更しました（${dateTimeText(d.poll.choicesChangedAt, tz)}）。あなたの回答の意味が変わっていないか確認してください。 `, `The organizer changed the answer choices after you answered (${dateTimeText(d.poll.choicesChangedAt, tz)}). Please check that your answers still mean what you intended. `),
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: "btn btn-secondary btn-small",
-                  onClick: async () => {
-                    try {
-                      await request("POST", `/api/polls/${pollId}/choices-ack`, {});
-                      await reload();
-                    } catch (e) {
-                      message = notice("error", errorText(e, "answer", tr("保存できませんでした。", "Couldn't save.")));
-                      draw();
-                    }
-                  },
-                },
-                tr("確認しました", "Checked"),
-              ),
-            )
-          : null,
         message,
         form,
         // 誰がどう答えたかは、行ごとではなく、いちばん下にまとめた表で見る（畳んでおく）

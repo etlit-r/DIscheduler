@@ -686,7 +686,7 @@ Discord には「チャンネルのメンバー一覧」API がないため、�
 
 S2 の [変更] を押すと、ひな形から選ぶか、自分で編集できる。
 
-- ひな形を選んだときは、いまの選択肢の ID を並び順のまま引き継ぐ（1 番目は 1 番目に、2 番目は 2 番目に）。回答は付いたまま残り、ひな形のほうが選択肢が少ないときは、余った選択肢の回答の移し先を選ぶ（§6.9.4）。
+- ひな形を選んだときは、いまの選択肢の ID を並び順のまま引き継ぐ（1 番目は 1 番目に、2 番目は 2 番目に）。選択肢を変えられるのは下書きのうちだけで、回答はまだないので、余った選択肢はそのまま消す（§6.9.4）。
 
 | ひな形 | 選択肢（記号 名前／区分／点数） |
 |--------|-------------------------------|
@@ -723,18 +723,13 @@ S2 の [変更] を押すと、ひな形から選ぶか、自分で編集でき�
 - チャンネルの募集メッセージには候補ごとの `ok` 区分の人数と回答率だけを表示する（§5.5）。
 
 #### 6.9.4 公開後の変更
-回答が集まった後に選択肢を変えると、回答の意味が変わってしまうため、次のルールにする。
+回答が集まった後に選択肢を変えると、回答の意味が変わってしまうため、**選択肢は公開するまで（下書きのうち）だけ変更できる**。公開して参加者に見えるようになったら、記号・名前・色・並び順・区分・点数の変更も、選択肢の追加・削除もできない。
 
-| 操作 | 回答がまだない場合 | 回答がある場合 |
-|------|-------------------|----------------|
-| 記号・名前・色・並び順の変更 | 可 | 可（回答はそのまま。変更した時刻を `polls.choices_changed_at` に残し、それより前に回答した人の S3 の上部に「選択肢が変更されました」と表示。参加者が［確認しました］を押すまで表示し続ける（`participants.choices_ack_version`）） |
-| 区分・点数の変更 | 可 | 可（確認ダイアログを出し、集計と★を再計算） |
-| 選択肢の追加 | 可 | 可（既存の回答はそのまま） |
-| 選択肢の削除 | 可 | その選択肢を選んだ回答の **移し先** を主催者が選ぶ（例: 「たぶん参加」→「未定」）。移し先を選ばずに削除はできない |
-
-- どの変更も主催者だけが行え、サーバー側で認可する。
-- 選択肢の変更（主催者）は、締切後・確定後はできない。回答の意味が途中で変わらないようにするため。参加者の回答の変更は締切後・確定後もできる（§4.2）。
-- 変更時は `polls.choices_version` を 1 増やし、回答画面を開いている参加者が古い選択肢で保存しようとした場合は 409 を返して画面を再読み込みさせる。
+- 変更は主催者だけが行え、サーバー側で認可する。公開後の `PUT /api/polls/{id}/choices` は 409（`locked`）を返す。
+- S2 では、下書きのうちは選択肢の欄に「公開すると、選択肢は変更できなくなります」と出し、公開後は［変更］を出さずに「公開後は選択肢を変更できません」と出す。
+- 下書きには回答がないので、選択肢を消すときに回答の移し先を選ぶ必要はない。
+- 変更時は `polls.choices_version` を 1 増やす。作成画面を 2 つ開いて、古い選択肢から保存しようとした場合は 409（`conflict`）を返す。回答の保存でも `choicesVersion` を検証する（公開後は変わらないので、ふつうは一致する）。
+- 以前は公開後も選択肢を変えられ、変えた時刻（`polls.choices_changed_at`）と参加者の確認（`participants.choices_ack_version`）で回答画面に知らせていた。いまは使っていない（列は残っている）。
 
 ### 6.10 寄付リンク
 
@@ -859,7 +854,7 @@ CREATE TABLE polls (
   remind_day_offset INTEGER NOT NULL DEFAULT 0, -- 予定のリマインドを当日（0）か前日（1）に送るか（§5.7）
   remind_hour     INTEGER NOT NULL DEFAULT 17, -- 予定のリマインドを送る時（0〜23。調整のタイムゾーン）
   publishing_at   INTEGER,                   -- 公開処理中の印（同時の公開で二重に投稿しないため。§5.5）
-  choices_changed_at INTEGER,                -- 公開後に選択肢を変えた時刻（回答画面で知らせるため。§6.9.4）
+  choices_changed_at INTEGER,                -- 使っていない（以前の、公開後に選択肢を変えた時刻。§6.9.4）
   mention_everyone INTEGER NOT NULL DEFAULT 0, -- 手動の調整で参加者が 20 人を超えたとき、お知らせで @everyone をメンションするか（§5.5）
   lang        TEXT NOT NULL DEFAULT 'ja' CHECK (lang IN ('ja','en')), -- 調整の言語（チャンネルに投稿するメッセージ・最初の選択肢。§6.12）
   created_at      INTEGER NOT NULL,
@@ -905,7 +900,7 @@ CREATE TABLE participants (
   display_name  TEXT NOT NULL CHECK (length(display_name) <= 64), -- 表示用キャッシュ
   comment       TEXT CHECK (length(comment) <= 100),
   answered_at   INTEGER,                   -- 回答が 1 件でも残っていれば、最後に保存した時刻。なければ NULL
-  choices_ack_version INTEGER,               -- 選択肢の変更を確認した版（§6.9.4）
+  choices_ack_version INTEGER,               -- 使っていない（以前の、選択肢の変更を確認した版。§6.9.4）
   PRIMARY KEY (poll_id, user_id)
 );
 
@@ -914,7 +909,7 @@ CREATE TABLE answers (
   poll_id  TEXT NOT NULL,
   slot_id  TEXT NOT NULL REFERENCES slots(id) ON DELETE CASCADE,
   user_id  TEXT NOT NULL,
-  choice_id TEXT NOT NULL REFERENCES choices(id),   -- 削除時は移し先へ付け替えてから消す（§6.9.4）
+  choice_id TEXT NOT NULL REFERENCES choices(id),   -- 選択肢は公開後に変わらない（§6.9.4）
   prev_choice_id TEXT,                              -- 確定後に変更した場合の、確定時点の選択肢（S4 の表示用。空文字 = 確定時点では未回答）
   updated_at INTEGER NOT NULL,                      -- 最終変更時刻
   PRIMARY KEY (slot_id, user_id),
@@ -1039,7 +1034,7 @@ CREATE TABLE rate_limits (
 | GET | `/api/polls/{id}` | セッション | 調整情報・候補・集計・（参加者のみ）回答一覧・（主催者のみ）サーバーの最近使った時間帯（§6.3.1） |
 | PATCH | `/api/polls/{id}` | セッション(主催者) + CSRF | タイトル・説明・締切・参加者の決め方・タイムゾーンの更新 |
 | PUT | `/api/polls/{id}/slots` | セッション(主催者) + CSRF | 候補日時の一括更新（新しく追加した候補の時間帯をサーバーの最近使った時間帯に記録。§6.3.1） |
-| PUT | `/api/polls/{id}/choices` | セッション(主催者) + CSRF | 回答の選択肢の一括更新（削除時は移し先を指定。§6.9.4） |
+| PUT | `/api/polls/{id}/choices` | セッション(主催者) + CSRF | 回答の選択肢の一括更新（下書きのうちだけ。§6.9.4） |
 | GET | `/api/polls/{id}/member-search?q=` | セッション(主催者) | 手動選択のためのサーバーメンバー検索（最大 25 件。§5.3） |
 | GET | `/api/polls/{id}/roles` | セッション(主催者) | ロールの一覧（参加者をロールで決めるとき） |
 | GET | `/api/polls/{id}/voice-channels` | セッション(主催者) | ボイスチャンネルの一覧（Discord イベントの場所） |
@@ -1053,7 +1048,6 @@ CREATE TABLE rate_limits (
 | POST | `/api/polls/{id}/remind` | セッション(主催者) + CSRF | 未回答者リマインド |
 | POST | `/api/polls/{id}/renotify` | セッション(主催者) + CSRF | 調整の再通知（募集メッセージへの返信で、ロール・手動の調整の参加者・@everyone のいずれかにメンションして知らせ直す。1 時間に 5 回まで。§5.3） |
 | POST | `/api/polls/{id}/repost` | セッション(主催者) + CSRF | 募集メッセージを投稿し直す（削除されたときなど。1 分に 1 回まで。§5.5） |
-| POST | `/api/polls/{id}/choices-ack` | セッション(参加者) + CSRF | 「選択肢が変更されました」を確認した（§6.9.4） |
 | POST | `/api/polls/{id}/client-errors` | セッション(主催者・参加者)。CSRF のトークンは求めない（Origin と Content-Type は確かめる） | 画面で起きた、利用者には直せないエラーを知らせる（§12 の監視） |
 | POST | `/api/polls/{id}/sync-message` | セッション(主催者) + CSRF | 募集メッセージを今すぐ更新（同じ調整で 1 分に 1 回まで。§6.5） |
 | DELETE | `/api/polls/{id}` | セッション(主催者) + CSRF | 調整削除（本人の一覧のセッションがあれば `listUrl` を返す。§6.11） |
@@ -1095,13 +1089,11 @@ CREATE TABLE rate_limits (
     { "id": "c1a...", "symbol": "◎", "label": "ぜひ参加", "kind": "ok", "score": 3, "color": "green" },
     { "id": null,     "symbol": "○", "label": "参加できる", "kind": "ok", "score": 2, "color": "teal" },
     { "id": "c3x...", "symbol": "×", "label": "不可", "kind": "ng", "score": 0, "color": "red" }
-  ],
-  "reassign": [
-    { "from": "c2b...", "to": "c3x..." }
   ]
 }
 ```
-- `id: null` は新しい選択肢。リストにない既存の選択肢は削除扱いで、回答がある場合は `reassign` に移し先が必要。
+- `id: null` は新しい選択肢。リストにない既存の選択肢は削除扱い。
+- 調整が `draft` でなければ 409（`locked`）を返す（§6.9.4）。
 
 ### 8.3 Interaction の custom_id 設計
 `custom_id` は Discord クライアント側で改ざんされうる前提で扱う。

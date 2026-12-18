@@ -80,7 +80,6 @@ export async function editPage(pollId: string): Promise<void> {
   let choicesChanged = false;
   /** 手元の選択肢を読み込んだときの選択肢の版。保存前の変更を残したまま読み込み直しても、この版で保存する（ほかの画面での変更を上書きしないように） */
   let choicesBaseVersion = d.poll.choicesVersion;
-  const reassign = new Map<string, string>();
   let choiceEditorOpen = false;
   const today = epochToZoned(d.now, tz);
   // 候補に追加できるのは、今日から半年後の同じ日まで（その月にない日なら月末。§6.3）。この日より後はカレンダーで選べない
@@ -137,8 +136,8 @@ export async function editPage(pollId: string): Promise<void> {
   });
 
   const isDraft = d.poll.status === "draft";
-  const choicesLocked = d.poll.status === "closed" || d.poll.status === "fixed";
-  const answerCount = (choiceId: string) => d.answers.filter((a) => a.choiceId === choiceId).length;
+  // 選択肢は公開するまでに決める。公開して参加者に見えるようになったら変えられない（回答の意味が途中で変わらないように。§6.9.4）
+  const choicesLocked = !isDraft;
 
   /** 予定のリマインドの日時（§5.7）。確定した日時ごとに、その日か前日の決めた時刻にチャンネルへ知らせる */
   function reminderSection(): HTMLElement {
@@ -179,7 +178,6 @@ export async function editPage(pollId: string): Promise<void> {
     if (!choicesChanged) {
       choices = d.choices.map((c) => ({ ...c }));
       choicesBaseVersion = d.poll.choicesVersion;
-      reassign.clear();
     }
     message = msg ?? null;
     draw();
@@ -209,7 +207,6 @@ export async function editPage(pollId: string): Promise<void> {
       await request("PUT", `/api/polls/${pollId}/choices`, {
         choicesVersion: choicesBaseVersion,
         choices,
-        reassign: [...reassign].map(([from, to]) => ({ from, to })),
       });
       choicesChanged = false;
     }
@@ -646,8 +643,9 @@ export async function editPage(pollId: string): Promise<void> {
         h("h2", { class: "card-title" }, tr("④ 回答の選択肢", "4. Answer choices")),
         summary,
         choicesLocked
-          ? h("p", { class: "muted small" }, tr("締切後・確定後は選択肢を変更できません。", "You can't change the answer choices after the deadline or after a date is confirmed."))
+          ? h("p", { class: "muted small" }, tr("公開後は選択肢を変更できません（回答の意味が途中で変わらないようにするため）。", "You can't change the answer choices after publishing (so that answers keep their meaning)."))
           : h("button", { type: "button", class: "btn btn-secondary btn-small", onClick: () => { choiceEditorOpen = true; draw(); } }, tr("変更", "Change")),
+        choicesLocked ? null : lockNote(),
       );
     }
     const tplSel = h(
@@ -657,7 +655,7 @@ export async function editPage(pollId: string): Promise<void> {
         onChange: () => {
           const t = choiceTemplates(LANG).find((x) => x.id === tplSel.value);
           if (!t) return;
-          // いまの選択肢の ID を並び順で引き継ぐ（回答をそのまま残し、余った古い選択肢には移し先を選べるようにする）
+          // いまの選択肢の ID を並び順で引き継ぐ
           const keep = choices.map((c) => c.id);
           choices = t.choices.map((c, i) => ({ ...c, id: keep[i] ?? null }));
           choicesChanged = true;
@@ -713,18 +711,6 @@ export async function editPage(pollId: string): Promise<void> {
         ),
       );
     });
-    // 回答がある選択肢を消すときの移し先（§6.9.4）
-    const keptIds = new Set(choices.filter((c) => c.id).map((c) => c.id!));
-    const removedWithAnswers = d.choices.filter((c) => !keptIds.has(c.id) && answerCount(c.id) > 0);
-    const reassignFields = removedWithAnswers.map((rc) => {
-      const sel = h(
-        "select",
-        { onChange: () => { if (sel.value) reassign.set(rc.id, sel.value); else reassign.delete(rc.id); choicesChanged = true; } },
-        h("option", { value: "" }, tr("移し先を選ぶ", "Choose where to move")),
-        ...choices.filter((c) => c.id).map((c) => h("option", { value: c.id!, selected: reassign.get(rc.id) === c.id }, `${c.symbol} ${c.label}`)),
-      );
-      return h("div", { class: "field-inline" }, h("span", {}, tr(`「${rc.symbol} ${rc.label}」を選んだ回答（${answerCount(rc.id)} 件）の移し先: `, `Move the answers that chose "${rc.symbol} ${rc.label}" (${answerCount(rc.id)}) to: `)), sel);
-    });
     return h(
       "section",
       { class: "card" },
@@ -738,9 +724,14 @@ export async function editPage(pollId: string): Promise<void> {
         disabled: choices.length >= LIMITS.choicesMax,
         onClick: () => { choices.push({ id: null, symbol: tr("？", "?"), label: tr(`選択肢${choices.length + 1}`, `Choice ${choices.length + 1}`), kind: "maybe", score: DEFAULT_SCORE.maybe, color: "gray" }); choicesChanged = true; draw(); },
       }, tr(`＋ 選択肢を追加（最大 ${LIMITS.choicesMax} 個）`, `+ Add a choice (up to ${LIMITS.choicesMax})`)),
-      ...reassignFields,
       h("p", {}, tr("プレビュー: ", "Preview: "), ...choices.map((c) => h("span", { class: `choice-btn choice-${c.color} is-preview` }, c.symbol, " ", c.label))),
+      lockNote(),
     );
+  }
+
+  /** 下書きのうちに、公開すると選択肢を変えられなくなることを伝える */
+  function lockNote(): HTMLElement {
+    return h("p", { class: "small warn-text" }, tr("公開すると、選択肢は変更できなくなります。公開する前に決めてください。", "After publishing, the answer choices can't be changed. Decide them before publishing."));
   }
 
   function participantSection(): HTMLElement {

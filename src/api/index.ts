@@ -234,7 +234,6 @@ polls.get("/:id", async (c) => {
       lastSyncedAt: isOrganizer ? poll.last_synced_at : null,
       pendingChanges: pending,
       nextAutoSyncAt: isOrganizer ? nextCronAt(now) : null,
-      choicesChangedAt: poll.choices_changed_at,
       remindDayOffset: poll.remind_day_offset,
       remindHour: poll.remind_hour,
       mentionEveryone: poll.mention_everyone === 1,
@@ -246,13 +245,6 @@ polls.get("/:id", async (c) => {
       displayName: me?.display_name ?? null,
       comment: me?.comment ?? null,
       answeredAt: me?.answered_at ?? null,
-      // 回答のあとで選択肢が変わり、まだ確認していなければ true（§6.9.4）
-      needsChoicesAck:
-        !!me &&
-        poll.choices_changed_at !== null &&
-        (me.answered_at ?? 0) > 0 &&
-        (me.choices_ack_version ?? 0) < poll.choices_version &&
-        answers.some((a) => a.user_id === me.user_id && a.updated_at <= poll.choices_changed_at!),
     },
     slots: slots.map((s) => ({ id: s.id, startAt: s.start_at, endAt: s.end_at, allDay: s.all_day === 1, fixedAt: s.fixed_at, hasEvent: s.discord_event_id !== null, announced: s.announced_fixed === 1 })),
     choices: choices.map((ch) => ({ id: ch.id, symbol: ch.symbol, label: ch.label, kind: ch.kind, score: ch.score, color: ch.color })),
@@ -416,8 +408,8 @@ polls.put("/:id/choices", async (c) => {
   const { poll } = c.var;
   const db = c.env.DB;
   const now = nowSec();
-  const status = effectiveStatus(poll.status, poll.deadline_at, now);
-  if (status === "closed" || status === "fixed") throw new AppError(409, "locked", msg("締切後・確定後は選択肢を変更できません。", "You can't change the answer choices after the deadline or after a date is confirmed."));
+  // 選択肢は公開するまでに決める。公開して参加者に見えるようになったら変えられない（回答の意味が途中で変わらないように。§6.9.4）
+  if (poll.status !== "draft") throw new AppError(409, "locked", msg("公開後は選択肢を変更できません。", "You can't change the answer choices after the poll is published."));
   if (body.choicesVersion !== poll.choices_version) throw new AppError(409, "conflict", msg("選択肢がほかの画面で変更されています。画面を再読み込みしてください。", "The answer choices were changed in another window. Please reload the page."));
   const kinds = new Set(body.choices.map((ch) => ch.kind));
   if (!kinds.has("ok") || !kinds.has("ng")) throw new AppError(400, "invalid", msg("「参加できる」と「参加できない」の選択肢をそれぞれ 1 つ以上入れてください。", "Include at least one \"available\" choice and one \"not available\" choice."));
@@ -430,25 +422,12 @@ polls.put("/:id/choices", async (c) => {
   const bodyIds = body.choices.filter((ch) => ch.id).map((ch) => ch.id!);
   if (new Set(bodyIds).size !== bodyIds.length) throw new AppError(400, "invalid", msg("同じ選択肢が重複しています。画面を再読み込みしてください。", "The same answer choice appears twice. Please reload the page."));
   const keepIds = new Set(body.choices.filter((ch) => ch.id).map((ch) => ch.id!));
+  // 下書きには回答がないので、消す選択肢の回答を移す必要はない
   const removed = existing.filter((ch) => !keepIds.has(ch.id));
-  const used = await db.prepare("SELECT choice_id, COUNT(*) AS n FROM answers WHERE poll_id = ? GROUP BY choice_id").bind(poll.id).all<{ choice_id: string; n: number }>();
-  const usedIds = new Set(used.results.filter((u) => u.n > 0).map((u) => u.choice_id));
-  const reassign = new Map(body.reassign.map((r) => [r.from, r.to]));
-  for (const r of removed) {
-    if (usedIds.has(r.id)) {
-      const to = reassign.get(r.id);
-      if (!to || !keepIds.has(to)) throw new AppError(400, "reassign_required", msg("回答がある選択肢を削除するときは、回答の移し先を選んでください。", "To delete a choice that has answers, choose where to move those answers."));
-    }
-  }
   const stmts: D1PreparedStatement[] = [];
   // 仮の名前にしてから書き換え（名前の UNIQUE 制約のため）
   existing.forEach((ch, i) => stmts.push(db.prepare("UPDATE choices SET label = ? WHERE id = ?").bind(`~${i}`, ch.id)));
-  for (const r of removed) {
-    const to = reassign.get(r.id);
-    if (to) stmts.push(db.prepare("UPDATE answers SET choice_id = ?, updated_at = ? WHERE choice_id = ?").bind(to, now, r.id));
-    stmts.push(db.prepare("UPDATE answers SET prev_choice_id = NULL WHERE prev_choice_id = ?").bind(r.id));
-    stmts.push(db.prepare("DELETE FROM choices WHERE id = ?").bind(r.id));
-  }
+  for (const r of removed) stmts.push(db.prepare("DELETE FROM choices WHERE id = ?").bind(r.id));
   body.choices.forEach((ch, i) => {
     if (ch.id) {
       stmts.push(
@@ -458,18 +437,12 @@ polls.put("/:id/choices", async (c) => {
       stmts.push(...insertChoiceStatements(db, poll.id, [ch]));
     }
   });
-  // 公開後に変えたときは、回答画面で「選択肢が変更されました」を出すために時刻を残す（§6.9.4）
-  stmts.push(
-    db
-      .prepare("UPDATE polls SET choices_version = choices_version + 1, updated_at = ?, choices_changed_at = CASE WHEN status = 'draft' THEN choices_changed_at ELSE ? END WHERE id = ?")
-      .bind(now, now, poll.id),
-  );
+  stmts.push(db.prepare("UPDATE polls SET choices_version = choices_version + 1, updated_at = ? WHERE id = ?").bind(now, poll.id));
   await db.batch(stmts);
   // 新しく追加した選択肢の position を、送られてきた順にそろえる
   const after = await getChoices(db, poll.id);
   const order = body.choices.map((ch) => ch.label);
   await db.batch(after.map((ch) => db.prepare("UPDATE choices SET position = ? WHERE id = ?").bind(order.indexOf(ch.label), ch.id)));
-  if (poll.status !== "draft") c.executionCtx.waitUntil(syncNow(c.env, poll.id));
   return c.json({ ok: true, choicesVersion: poll.choices_version + 1 });
 });
 
@@ -1011,13 +984,6 @@ polls.post("/:id/remind", async (c) => {
     },
   );
   return c.json({ ok: true, count: rows.results.length });
-});
-
-/** 「選択肢が変更されました」を確認した（§6.9.4） */
-polls.post("/:id/choices-ack", async (c) => {
-  const { poll, session } = c.var;
-  await c.env.DB.prepare("UPDATE participants SET choices_ack_version = ? WHERE poll_id = ? AND user_id = ?").bind(poll.choices_version, poll.id, session.user_id).run();
-  return c.json({ ok: true });
 });
 
 // 画面で起きた、利用者には直せないエラー（Cloudflare が返したエラーページ、画面のプログラムの不具合）を error_logs に残す（§12 の監視）。
