@@ -729,7 +729,7 @@ S2 の [変更] を押すと、ひな形から選ぶか、自分で編集でき�
 - S2 では、下書きのうちは選択肢の欄に「公開すると、選択肢は変更できなくなります」と出し、公開後は［変更］を出さずに「公開後は選択肢を変更できません」と出す。
 - 下書きには回答がないので、選択肢を消すときに回答の移し先を選ぶ必要はない。
 - 変更時は `polls.choices_version` を 1 増やす。作成画面を 2 つ開いて、古い選択肢から保存しようとした場合は 409（`conflict`）を返す。回答の保存でも `choicesVersion` を検証する（公開後は変わらないので、ふつうは一致する）。
-- 以前は公開後も選択肢を変えられ、変えた時刻（`polls.choices_changed_at`）と参加者の確認（`participants.choices_ack_version`）で回答画面に知らせていた。いまはどのコードも読み書きしない。列は、この版がデプロイされたあとのマイグレーションで消す（§14 の決まり。動いている古い版が読み書きしているうちは消さない）。
+- 以前は公開後も選択肢を変えられ、変えた時刻（`polls.choices_changed_at`）と参加者の確認（`participants.choices_ack_version`）で回答画面に知らせていた。列はマイグレーション 0018 で消した。
 
 ### 6.10 寄付リンク
 
@@ -854,7 +854,6 @@ CREATE TABLE polls (
   remind_day_offset INTEGER NOT NULL DEFAULT 0, -- 予定のリマインドを当日（0）か前日（1）に送るか（§5.7）
   remind_hour     INTEGER NOT NULL DEFAULT 17, -- 予定のリマインドを送る時（0〜23。調整のタイムゾーン）
   publishing_at   INTEGER,                   -- 公開処理中の印（同時の公開で二重に投稿しないため。§5.5）
-  choices_changed_at INTEGER,                -- 使っていない（以前の、公開後に選択肢を変えた時刻。§6.9.4）
   mention_everyone INTEGER NOT NULL DEFAULT 0, -- 手動の調整で参加者が 20 人を超えたとき、お知らせで @everyone をメンションするか（§5.5）
   lang        TEXT NOT NULL DEFAULT 'ja' CHECK (lang IN ('ja','en')), -- 調整の言語（チャンネルに投稿するメッセージ・最初の選択肢。§6.12）
   created_at      INTEGER NOT NULL,
@@ -900,7 +899,6 @@ CREATE TABLE participants (
   display_name  TEXT NOT NULL CHECK (length(display_name) <= 64), -- 表示用キャッシュ
   comment       TEXT CHECK (length(comment) <= 100),
   answered_at   INTEGER,                   -- 回答が 1 件でも残っていれば、最後に保存した時刻。なければ NULL
-  choices_ack_version INTEGER,               -- 使っていない（以前の、選択肢の変更を確認した版。§6.9.4）
   PRIMARY KEY (poll_id, user_id)
 );
 
