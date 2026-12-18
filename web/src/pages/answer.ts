@@ -33,6 +33,26 @@ export async function answerPage(pollId: string): Promise<void> {
   let showMissing = false;
   // 保存して完了画面へ移るときは、離れる確認を出さない
   let leaving = false;
+  /** 保存に失敗したときのエラー。下に固定した［保存する］を押した人が気づけるよう、ボタンのすぐ上に出す */
+  let saveError: HTMLElement | null = null;
+
+  /**
+   * 読み込み直したあと、手元の選択のうち、なくなった候補・選択肢を選んでいたものを外す。外した件数（候補がなくなったものは数えない）を返す。
+   * 外さないと、画面では何も選んでいないように見えるのに、保存すると「見つかりません」で失敗するため
+   */
+  const pruneDraft = (): number => {
+    const choiceIds = new Set(data.choices.map((c) => c.id));
+    const slotIds = new Set(data.slots.map((s) => s.id));
+    let cleared = 0;
+    for (const [slotId, choiceId] of [...draft]) {
+      if (!slotIds.has(slotId)) draft.delete(slotId);
+      else if (!choiceIds.has(choiceId)) {
+        draft.delete(slotId);
+        cleared++;
+      }
+    }
+    return cleared;
+  };
 
   /** 保存していない変更があるか（選んだ回答かひとことが、保存済みの内容と違う） */
   const isDirty = () => {
@@ -45,8 +65,25 @@ export async function answerPage(pollId: string): Promise<void> {
 
   const reload = async (msg?: HTMLElement) => {
     try {
+      const before = { choicesVersion: data.poll.choicesVersion, slots: data.slots.map((s) => s.id).join(",") };
+      const dirty = isDirty();
       data = await loadPoll(pollId);
       message = msg ?? null;
+      // 入力している間に、主催者が選択肢か候補日時を変えていたら、手元の選択を合わせ、知らせる（別のタブから戻ったときの読み直しなど）
+      const cleared = pruneDraft();
+      const changed = before.choicesVersion !== data.poll.choicesVersion || before.slots !== data.slots.map((s) => s.id).join(",");
+      if (cleared) {
+        showMissing = true;
+        message = notice(
+          "warn",
+          tr(
+            `主催者が回答の選択肢か候補日時を変更しました。なくなった選択肢を選んでいた ${cleared} 件の候補を未回答に戻したので、選び直してから［保存する］を押してください。`,
+            `The organizer changed the answer choices or date options. ${cleared} date option(s) used a choice that no longer exists and are now unanswered. Choose again, then press [Save].`,
+          ),
+        );
+      } else if (changed && dirty) {
+        message = notice("warn", tr("主催者が回答の選択肢か候補日時を変更しました。入力した回答は残しています。内容を確かめてから［保存する］を押してください。", "The organizer changed the answer choices or date options. Your answers were kept. Check them, then press [Save]."));
+      }
       draw();
     } catch (e) {
       // 入力中の内容があるときは、エラー画面に切り替えず（入力が消えるため）、画面の中に知らせる
@@ -86,16 +123,8 @@ export async function answerPage(pollId: string): Promise<void> {
             return;
           }
           // なくなった選択肢を選んでいた候補は、未回答に戻す（候補がなくなったものも外す）
-          const choiceIds = new Set(data.choices.map((c) => c.id));
-          const slotIds = new Set(data.slots.map((s) => s.id));
-          let cleared = 0;
-          for (const [slotId, choiceId] of [...draft]) {
-            if (!slotIds.has(slotId)) draft.delete(slotId);
-            else if (!choiceIds.has(choiceId)) {
-              draft.delete(slotId);
-              cleared++;
-            }
-          }
+          const cleared = pruneDraft();
+          saveError = null;
           showMissing = data.slots.some((s) => !draft.has(s.id));
           message = notice(
             cleared ? "warn" : "ok",
@@ -260,6 +289,7 @@ export async function answerPage(pollId: string): Promise<void> {
             return;
           }
           saveBtn.disabled = true;
+          saveError = null;
           try {
             await request("PUT", `/api/polls/${pollId}/answers/me`, {
               choicesVersion: d.poll.choicesVersion,
@@ -278,7 +308,8 @@ export async function answerPage(pollId: string): Promise<void> {
               openChoicesChangedDialog();
               return;
             }
-            message = notice("error", errorText(err, "answer", tr("保存できませんでした。", "Couldn't save.")));
+            // エラーは［保存する］のすぐ上に出す（画面の上に出しても、下のボタンを押した人には見えないため）
+            saveError = notice("error", errorText(err, "answer", tr("保存できませんでした。", "Couldn't save.")));
             draw();
           }
         },
@@ -314,6 +345,7 @@ export async function answerPage(pollId: string): Promise<void> {
       h(
         "div",
         { class: "sticky-actions answer-actions" },
+        saveError,
         dirtyNote,
         showMissing ? h("p", { class: "missing-hint small" }, tr("色の付いた行が未回答です。", "Highlighted rows have no answer yet.")) : null,
         h("div", { class: "row row-end" }, h("a", { class: "btn btn-secondary", href: `/p/${pollId}` }, tr("集計表を見る", "View results")), saveBtn),

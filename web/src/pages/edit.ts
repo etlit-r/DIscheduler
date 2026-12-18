@@ -111,6 +111,31 @@ export async function editPage(pollId: string): Promise<void> {
   /** 操作に失敗したときのエラー。画面の上に出しても気づきにくいので、下の［変更を保存］などのボタンの列のすぐ上に出す */
   let bottomError: HTMLElement | null = null;
 
+  /** 公開・削除で画面を移るときは、離れる確認を出さない */
+  let leaving = false;
+  /**
+   * 保存していない変更があるか（保存した内容と画面の入力が違う。選んだだけで候補に追加していない日付も含める）。
+   * 参加者の追加・外す、決め方の変更はその場で保存されるので含めない
+   */
+  const isDirty = (): boolean => {
+    if (slotsChanged || choicesChanged || tzChanged || selectedDates.size > 0) return true;
+    if (title.trim() !== (d.poll.title ?? "")) return true;
+    // 説明は、サーバーで前後の空白を取ってから保存する
+    if (description.trim() !== (d.poll.description ?? "")) return true;
+    if (joinPolicy !== d.poll.joinPolicy || remindDayOffset !== d.poll.remindDayOffset || remindHour !== d.poll.remindHour || mentionEveryone !== d.poll.mentionEveryone) return true;
+    if (deadlineLocal) {
+      const ep = fromLocalInput(deadlineLocal, tz);
+      if (ep !== null && (d.poll.deadlineAt === null || Math.floor(ep / 60) !== Math.floor(d.poll.deadlineAt / 60))) return true;
+    }
+    return false;
+  };
+  // 保存しないままタブを閉じたり、［集計画面へ］などでほかの画面へ移ろうとしたら確かめる
+  window.addEventListener("beforeunload", (e) => {
+    if (leaving || !isDirty()) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
+
   const isDraft = d.poll.status === "draft";
   const choicesLocked = d.poll.status === "closed" || d.poll.status === "fixed";
   const answerCount = (choiceId: string) => d.answers.filter((a) => a.choiceId === choiceId).length;
@@ -973,6 +998,7 @@ export async function editPage(pollId: string): Promise<void> {
             ) return;
             await save();
             const r = await request<{ redirect: string }>("POST", `/api/polls/${pollId}/publish`, {});
+            leaving = true;
             location.assign(r.redirect);
           }),
         }, tr("公開してチャンネルに投稿", "Publish and post to the channel"))
@@ -1033,10 +1059,12 @@ export async function editPage(pollId: string): Promise<void> {
               // 一覧のセッションがあれば一覧に戻り、そこで削除できたことを知らせる（§6.11）
               if (r.listUrl && /^\/g\/\d{17,20}\/polls$/.test(r.listUrl)) {
                 passDeletedWarnings(warnings);
+                leaving = true;
                 location.assign(`${r.listUrl}?deleted=1`);
                 return;
               }
               // なければ完了画面。再読み込みしても「見つかりません」にならないよう、アドレスも変える
+              leaving = true;
               history.replaceState(null, "", `/p/${pollId}/deleted`);
               deletedPage({ warnings, donationUrl: d.donationUrl });
             }, tr("削除できませんでした。", "Couldn't delete the poll."), (text) => {
