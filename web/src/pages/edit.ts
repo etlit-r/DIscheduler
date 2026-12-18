@@ -78,6 +78,8 @@ export async function editPage(pollId: string): Promise<void> {
   let slotsChanged = false;
   let choices: ChoiceDraft[] = d.choices.map((c) => ({ ...c }));
   let choicesChanged = false;
+  /** 手元の選択肢を読み込んだときの選択肢の版。保存前の変更を残したまま読み込み直しても、この版で保存する（ほかの画面での変更を上書きしないように） */
+  let choicesBaseVersion = d.poll.choicesVersion;
   const reassign = new Map<string, string>();
   let choiceEditorOpen = false;
   const today = epochToZoned(d.now, tz);
@@ -151,6 +153,7 @@ export async function editPage(pollId: string): Promise<void> {
     if (!slotsChanged) slots = d.slots.map((s) => ({ ...s }));
     if (!choicesChanged) {
       choices = d.choices.map((c) => ({ ...c }));
+      choicesBaseVersion = d.poll.choicesVersion;
       reassign.clear();
     }
     message = msg ?? null;
@@ -179,7 +182,7 @@ export async function editPage(pollId: string): Promise<void> {
     }
     if (choicesChanged) {
       await request("PUT", `/api/polls/${pollId}/choices`, {
-        choicesVersion: d.poll.choicesVersion,
+        choicesVersion: choicesBaseVersion,
         choices,
         reassign: [...reassign].map(([from, to]) => ({ from, to })),
       });
