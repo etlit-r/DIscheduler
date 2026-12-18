@@ -234,7 +234,6 @@ export async function answerPage(pollId: string): Promise<void> {
           saveError = null;
           try {
             await request("PUT", `/api/polls/${pollId}/answers/me`, {
-              choicesVersion: d.poll.choicesVersion,
               answers: [...draft].map(([slotId, choiceId]) => ({ slotId, choiceId })),
               comment: comment.trim() ? comment.trim() : null,
             });

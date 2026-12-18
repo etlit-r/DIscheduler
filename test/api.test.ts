@@ -190,11 +190,13 @@ describe("回答（§4.2）", () => {
     expect(row2!.prev_choice_id).toBeNull();
   });
 
-  it("選択肢の版が古いと 409", async () => {
-    const s = await seedPoll();
+  it("回答の保存では選択肢の版を確かめない（公開後は選択肢が変わらない。版を送る古い画面も受け付ける。§6.9.4）", async () => {
+    // 募集メッセージなし（連続した保存による後追いの更新の待ち時間をテストに持ち込まないため）
+    const s = await seedPoll({ messageId: null });
     const alice = await login(s.pollId, ALICE, "participant");
-    const res = await call(jsonReq("PUT", `/api/polls/${s.pollId}/answers/me`, { choicesVersion: 99, answers: [], comment: null }, alice));
-    expect(res.status).toBe(409);
+    const answers = [{ slotId: s.slotIds[0], choiceId: s.choiceIds[0] }];
+    expect((await call(jsonReq("PUT", `/api/polls/${s.pollId}/answers/me`, { answers, comment: null }, alice))).status).toBe(200);
+    expect((await call(jsonReq("PUT", `/api/polls/${s.pollId}/answers/me`, { choicesVersion: 99, answers, comment: null }, alice))).status).toBe(200);
   });
 });
 

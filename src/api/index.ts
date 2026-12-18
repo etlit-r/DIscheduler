@@ -602,7 +602,6 @@ polls.put("/:id/answers/me", async (c) => {
   const status = effectiveStatus(poll.status, poll.deadline_at, now);
   if (poll.status === "draft") throw new AppError(403, "draft", msg("この調整はまだ公開されていません。", "This poll has not been published yet."));
   if (!canAnswer(status)) throw new AppError(409, "closed", msg("この調整にはいま回答できません。", "This poll isn't accepting answers right now."));
-  if (body.choicesVersion !== poll.choices_version) throw new AppError(409, "choices_changed", msg("選択肢が変更されました。画面を再読み込みしてから入力し直してください。", "The answer choices have changed. Please reload the page and answer again."));
   if (!(await hitRateLimit(db, `answer:${session.user_id}`, 30, 600, now))) {
     throw new AppError(429, "rate_limited", msg("保存の回数が多すぎます。少し待ってからお試しください。", "Too many saves. Please wait a moment and try again."));
   }

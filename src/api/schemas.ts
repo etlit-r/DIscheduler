@@ -93,7 +93,8 @@ export const ParticipantsBody = v.strictObject({
 });
 
 export const AnswersBody = v.strictObject({
-  choicesVersion: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  // 公開後は選択肢が変わらないので、版は確かめない。このキーを送る古い画面（開いたままのタブ）のために、受け取って捨てる（§6.9.4）
+  choicesVersion: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
   answers: v.pipe(v.array(v.strictObject({ slotId: id, choiceId: id })), v.maxLength(LIMITS.slotsMax)),
   comment: v.nullable(
     v.pipe(
