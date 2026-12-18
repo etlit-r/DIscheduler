@@ -16,6 +16,8 @@
   --c-gray-soft: #e7e9ee;
   /* 強調色（テーマの赤）。必須の印や、操作を促す文に使う */
   --emphasis: #d32f2f;
+  /* 注意の文字（@everyone の注意・未保存の変更）。ライトでは強調色の赤に寄せたオレンジ（白地・背景色とも 4.5:1 以上） */
+  --warn-text: #c2410c;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -32,6 +34,7 @@
     --c-gray: #c5c9d6;
     --c-gray-soft: #2e3242;
     --emphasis: #ff6b6b;
+    --warn-text: #f0c35a;
   }
 }
 
@@ -48,7 +51,7 @@
 .missing-hint { color: var(--emphasis); font-weight: 700; margin: 0 0 2px; }
 .missing-hint:empty { display: none; }
 /* カードの中の説明文（.card p。site.css）より強く効かせ、カードの中でも黄色で目立たせる */
-.warn-text, .card p.warn-text { color: var(--c-yellow); font-weight: 700; }
+.warn-text, .card p.warn-text { color: var(--warn-text); font-weight: 700; }
 .small { font-size: 0.88rem; }
 .right { text-align: right; }
 .loading { color: var(--text-muted); }
@@ -200,7 +203,7 @@ input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; accent-
 /* 回答画面の下に固定した保存ボタンの列。未保存の知らせと、未回答の行の案内をボタンの上に出す */
 .answer-actions .row { margin: 0; }
 .answer-actions .dirty-note, .answer-actions .missing-hint { margin: 0 0 6px; text-align: right; }
-.dirty-note { color: var(--c-yellow); font-weight: 700; }
+.dirty-note { color: var(--warn-text); font-weight: 700; }
 .answer-row.is-missing { background: var(--c-red-soft); box-shadow: inset 3px 0 0 var(--c-red); }
 
 .star { color: var(--star); font-weight: 700; }
