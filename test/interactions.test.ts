@@ -144,6 +144,27 @@ describe("/schedule と /di", () => {
     const n = await (env as unknown as Env).DB.prepare("SELECT COUNT(*) AS n FROM polls WHERE organizer_id = ? AND status = 'draft'").bind(ORGANIZER).first<{ n: number }>();
     expect(n!.n).toBe(1);
   });
+
+  it("作成途中（タイトルを入力した）の下書きがあれば、新しい下書きを作ったときに［作成した調整を管理］から続けられると伝える", async () => {
+    const db = (env as unknown as Env).DB;
+    await db.prepare("DELETE FROM polls WHERE organizer_id = ?").bind(ORGANIZER).run();
+    const calls = mockDiscord((c) => {
+      if (c.path === `/channels/${CHANNEL}`) return { id: CHANNEL, type: 0, permission_overwrites: [] };
+      if (c.path === `/guilds/${GUILD}`) return { owner_id: ORGANIZER };
+      if (c.path === `/guilds/${GUILD}/roles`) return [{ id: GUILD, name: "@everyone", permissions: "1024", position: 0 }];
+      if (c.path.startsWith(`/guilds/${GUILD}/members?`)) return [member(ORGANIZER)];
+      return {};
+    });
+    const cmd = async () =>
+      call(await signed({ type: 2, id: "9", application_id: "100000000000000001", token: "tok", guild_id: GUILD, channel_id: CHANNEL, member: member(ORGANIZER), data: { name: "schedule" } }), e());
+    const lastReply = () => JSON.stringify(calls.filter((c) => c.method === "PATCH" && c.path.includes("/messages/@original")).at(-1)!.body);
+    await cmd();
+    expect(lastReply()).not.toContain("作成途中の下書きが");
+    await db.prepare("UPDATE polls SET title = '作業中' WHERE organizer_id = ? AND status = 'draft'").bind(ORGANIZER).run();
+    await cmd();
+    expect(lastReply()).toContain("作成途中の下書きが 1 件あります");
+    expect(lastReply()).toContain("作成した調整を管理");
+  });
 });
 
 describe("Bot がチャンネルを見られない・投稿できないとき（§5.2）", () => {

@@ -23,14 +23,13 @@ export interface PollData {
     lastSyncedAt: number | null;
     pendingChanges: number | null;
     nextAutoSyncAt: number | null;
-    choicesChangedAt: number | null;
     /** 予定のリマインドを当日（0）か前日（1）の何時（remindHour。調整のタイムゾーン）に送るか（§5.7） */
     remindDayOffset: number;
     remindHour: number;
     /** 手動の調整で参加者が多く 1 人ずつメンションできないとき、@everyone をメンションするか（§5.5） */
     mentionEveryone: boolean;
   };
-  me: { userId: string; role: Role; isParticipant: boolean; displayName: string | null; comment: string | null; answeredAt: number | null; needsChoicesAck: boolean };
+  me: { userId: string; role: Role; isParticipant: boolean; displayName: string | null; comment: string | null; answeredAt: number | null };
   /** fixedAt: 確定した時刻（未確定なら null。複数の候補を確定できる）。hasEvent: この候補で Discord イベントを登録済みか。announced: 前回の［確定をお知らせする］で確定日として知らせたか */
   slots: { id: string; startAt: number; endAt: number | null; allDay: boolean; fixedAt: number | null; hasEvent: boolean; announced: boolean }[];
   choices: { id: string; symbol: string; label: string; kind: ChoiceKind; score: number; color: ChoiceColor }[];

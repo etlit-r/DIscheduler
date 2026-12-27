@@ -210,8 +210,24 @@ async function handleCreate(env: Env, i: Interaction, origin: string, guildId: s
     lines.push(
       "",
       t(
-        "💡 参加者はロールで決めるのがおすすめです。公開したときと予定のリマインドで、そのロールのメンバーにだけ通知が届きます（ロールがないと @everyone で通知します）。作成画面の「参加者」か、`/schedule` の `role` で選べます。",
-        "💡 We recommend choosing participants by role. Then only that role's members are notified when the poll is published and in event reminders (without a role, @everyone is notified). Choose it under \"Participants\" on the edit page, or with the `role` option of `/schedule`.",
+        "💡 参加者はロールで決めるのがおすすめです。いまはロールを選んでいないので、**このチャンネルを見られるメンバー全員**が参加者になり、公開したときと予定のリマインドは @everyone で全員に通知します。ロールを選ぶと、そのロールのメンバーだけが参加者になり、通知もそのロールにだけ届きます。作成画面の「参加者」か、`/schedule` の `role` で選べます。",
+        "💡 We recommend choosing participants by role. No role is selected now, so **everyone who can see this channel** becomes a participant, and @everyone is notified when the poll is published and in event reminders. With a role, only that role's members become participants and are notified. Choose it under \"Participants\" on the edit page, or with the `role` option of `/schedule`.",
+      ),
+    );
+  }
+  // ほかに作成途中（タイトルか候補を入力した）の下書きがあれば、続きはそちらから開けることを伝える（新しい下書きが開いて、前の作業が消えたと思わないように）
+  const inProgress = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM polls WHERE organizer_id = ? AND channel_id = ? AND status = 'draft' AND id <> ? " +
+      "AND (title IS NOT NULL OR EXISTS (SELECT 1 FROM slots WHERE slots.poll_id = polls.id))",
+  )
+    .bind(userId, channelId, result.pollId)
+    .first<{ n: number }>();
+  if (inProgress && inProgress.n > 0) {
+    lines.push(
+      "",
+      t(
+        `📝 このチャンネルに作成途中の下書きが ${inProgress.n} 件あります。続きを入力するときは、［作成した調整を管理］から開いてください。`,
+        `📝 You have ${inProgress.n} draft poll(s) in progress in this channel. To continue one, open it from [Manage my polls].`,
       ),
     );
   }

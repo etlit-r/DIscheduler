@@ -26,7 +26,6 @@ export interface PollRow {
   remind_day_offset: number;
   /** 予定のリマインドを送る時（0〜23。調整のタイムゾーン） */
   remind_hour: number;
-  choices_changed_at: number | null;
   /** 手動の調整で参加者が LIMITS.manualMentionMax 人を超えたとき、お知らせで @everyone をメンションするか（1 = する。§5.5） */
   mention_everyone: number;
   /** 調整の言語（§6.12）。チャンネルに投稿するメッセージの言語 */
@@ -70,7 +69,6 @@ export interface ParticipantRow {
   display_name: string;
   comment: string | null;
   answered_at: number | null;
-  choices_ack_version: number | null;
 }
 
 export interface AnswerRow {
@@ -167,7 +165,7 @@ export function pollWithDataStatement(db: D1Database, pollId: string): D1Prepare
            FROM slots WHERE poll_id = p.id) AS j_slots,
         (SELECT json_group_array(json_object('id', id, 'poll_id', poll_id, 'symbol', symbol, 'label', label, 'kind', kind, 'score', score, 'color', color, 'position', position))
            FROM choices WHERE poll_id = p.id) AS j_choices,
-        (SELECT json_group_array(json_object('poll_id', poll_id, 'user_id', user_id, 'display_name', display_name, 'comment', comment, 'answered_at', answered_at, 'choices_ack_version', choices_ack_version))
+        (SELECT json_group_array(json_object('poll_id', poll_id, 'user_id', user_id, 'display_name', display_name, 'comment', comment, 'answered_at', answered_at))
            FROM participants WHERE poll_id = p.id) AS j_participants,
         (SELECT json_group_array(json_object('poll_id', poll_id, 'slot_id', slot_id, 'user_id', user_id, 'choice_id', choice_id, 'prev_choice_id', prev_choice_id, 'updated_at', updated_at))
            FROM answers WHERE poll_id = p.id) AS j_answers
