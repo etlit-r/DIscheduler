@@ -20,6 +20,10 @@ updates:
     cooldown:
       default-days: 7
     assignees: ["etlit-r"]
+    # hono のメジャー更新（4 → 5）は #71 で分けて進めているので、グループの更新 PR に混ぜない
+    ignore:
+      - dependency-name: "hono"
+        update-types: ["version-update:semver-major"]
     groups:
       npm:
         patterns: ["*"]
