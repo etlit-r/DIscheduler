@@ -11,15 +11,15 @@
     "prepare:local": "DISCORD_APPLICATION_ID=100000000000000001 bash scripts/prepare-public.sh public dist"
   },
   "dependencies": {
-    "hono": "4.13.27",
+    "hono": "5.0.5",
     "valibot": "1.6.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.11.2",
-    "@cloudflare/workers-types": "5.20261208.1",
-    "typescript": "7.0.2",
-    "vite": "8.4.2",
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "@cloudflare/workers-types": "5.20261217.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
     "vitest": "5.1.2",
-    "wrangler": "4.173.0"
+    "wrangler": "4.177.0"
   }
 }
